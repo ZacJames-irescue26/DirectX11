@@ -14,6 +14,7 @@
 #include <fmod.hpp>
 #include "src/Sound/Sound.h"
 #include "src/Sound/Channel.h"
+#include "Scene/Project.h"
 namespace Engine
 {
 	enum ComponentEnum
@@ -171,11 +172,20 @@ namespace Engine
 			Initialized = m_Model.Initialize(path, device, deviceContext, *cb_vs_vertexshader);
 			
 		}
-
+		void LoadLightmap(ID3D11Device* device, ID3D11DeviceContext* deviceContext)
+		{
+			m_Lightmap = std::make_unique<Texture>(device, deviceContext, Project::ResolveAssetPath(m_LightMapTexturePath).string(), aiTextureType::aiTextureType_LIGHTMAP);
+			if (m_Lightmap->GetRawTexture())
+			{
+				HasLightmap = true;
+			}
+		}
 		Model m_Model;
 		std::string m_filepath;
 		bool Initialized = false;
-
+		std::string m_LightMapTexturePath;
+		std::unique_ptr<Texture> m_Lightmap;
+		bool HasLightmap = false;
 		std::unique_ptr<Component> Clone() override
 		{	
 			auto clone = std::make_unique<StaticMeshComponent>();
@@ -315,12 +325,11 @@ namespace Engine
 
 
 		XMFLOAT3 Radiance = { 1.0f, 1.0f, 1.0f };
-		float Intensity = 1.0f;
 		bool CastShadows = true;
 		bool SoftShadows = true;
 		float LightSize = 0.5f; // For PCSS
 		float ShadowAmount = 1.0f;
-
+		XMFLOAT3 Direction = {0.0,-1.0,0.0};
 		std::unique_ptr<Component> Clone() override
 		{
 			return std::make_unique<DirectionalLightComponent>(*this);
@@ -347,7 +356,6 @@ namespace Engine
 		}
 
 		XMFLOAT3 Radiance = { 1.0f, 1.0f, 1.0f };
-		float Intensity = 1.0f;
 		float LightSize = 0.5f; // For PCSS
 		float MinRadius = 1.f;
 		float Radius = 10.f;
@@ -376,10 +384,10 @@ namespace Engine
 
 
 		XMFLOAT3 Radiance = { 1.0f,1.0,1.0 };
-		float Intensity = 1.0f;
-		float Range = 10.0f;
-		float Angle = 60.0f;
-		float AngleAttenuation = 5.0f;
+		XMFLOAT3 Direction = {0.0,0.0,0.0};
+		float Radius = 10.0f;
+		float InnerCutoff = 60.0f;
+		float OuterCutoff = 5.0f;
 		bool CastsShadows = false;
 		bool SoftShadows = false;
 		float Falloff = 1.0f;

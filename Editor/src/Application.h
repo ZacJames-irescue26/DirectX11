@@ -58,7 +58,7 @@ public:
 	std::unique_ptr<Scene> m_EditorSaveScene;
 	std::unique_ptr<Scene> m_Scene = nullptr;
 	std::unique_ptr<Engine::DebugRenderer> m_DebugRenderer;
-
+	std::string m_LightsScene;
 	std::string m_GameProjectPath;
 	bool m_IsRunning = true;
 	bool m_DrawDebug = false;

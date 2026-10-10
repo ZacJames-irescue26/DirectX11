@@ -1,0 +1,15 @@
+{
+    "version": 1,
+    "revision": 0,
+    "rules": [
+        {
+            "primary-output": "..\\bin-int\\Debug-windows-x86_64\\DirectX11\\ScriptEngine.obj",
+            "outputs": [
+                "..\\bin-int\\Debug-windows-x86_64\\DirectX11\\ScriptEngine.cpp.obj.dt.module.json",
+                "..\\bin-int\\Debug-windows-x86_64\\DirectX11\\ScriptEngine.cpp.obj.dt.d.json",
+                "..\\bin-int\\Debug-windows-x86_64\\DirectX11\\DirectX11.pch"
+            ],
+            "requires": []
+        }
+    ]
+}

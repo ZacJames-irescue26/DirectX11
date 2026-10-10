@@ -27,8 +27,7 @@ bool GBufferPass::Initialize(ID3D11Device* device)
 	textureDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 	device->CreateTexture2D(&textureDesc, nullptr, &NormalTexture);
 
-	// Texture for Normal (32-bit RGBA for storing normal data accurately)
-	textureDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	textureDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 	device->CreateTexture2D(&textureDesc, nullptr, &SpecularTexture);
 
 	// Texture for Albedo (8-bit RGBA as it's only color data)
@@ -49,7 +48,7 @@ bool GBufferPass::Initialize(ID3D11Device* device)
 	COM_ERROR_IF_FAILED(device->CreateRenderTargetView(NormalTexture.Get(), &renderTargetViewDesc, &NormalRTV), "Failed to create RTV");
 	renderTargetViewDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 	COM_ERROR_IF_FAILED(device->CreateRenderTargetView(DiffuseTexture.Get(), &renderTargetViewDesc, &DiffuseRTV), "Failed to create RTV");
-	renderTargetViewDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	renderTargetViewDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 	COM_ERROR_IF_FAILED(device->CreateRenderTargetView(SpecularTexture.Get(), &renderTargetViewDesc, &SpecularRTV), "Failed to create RTV");
 
 	// Position SRV
@@ -66,7 +65,7 @@ bool GBufferPass::Initialize(ID3D11Device* device)
 
 
 	// Specular SRV
-	srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	srvDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
 	COM_ERROR_IF_FAILED(device->CreateShaderResourceView(SpecularTexture.Get(), &srvDesc, &SpecularSRV), "failed to create SRV");
 
 	// Diffuse SRV

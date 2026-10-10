@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "revision": 0,
+    "rules": [
+        {
+            "primary-output": "..\\bin-int\\Debug-windows-x86_64\\Editor\\Application.obj",
+            "outputs": [
+                "..\\bin-int\\Debug-windows-x86_64\\Editor\\Application.cpp.obj.dt.module.json",
+                "..\\bin-int\\Debug-windows-x86_64\\Editor\\Application.cpp.obj.dt.d.json"
+            ],
+            "requires": []
+        }
+    ]
+}

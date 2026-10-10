@@ -337,6 +337,7 @@
     </ClInclude>
     <ClInclude Include="stb_image.h" />
     <ClInclude Include="stb_image_write.h" />
+    <ClInclude Include="src\Graphics\LoadLightsFromScene.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="STB_Image.cpp" />
@@ -537,5 +538,6 @@
     <ClCompile Include="src\illumination\SurfelGenerator.cpp">
       <Filter>src\illumination</Filter>
     </ClCompile>
+    <ClCompile Include="src\Graphics\LoadLightsFromScene.cpp" />
   </ItemGroup>
 </Project>

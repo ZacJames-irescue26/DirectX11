@@ -26,39 +26,37 @@ float SampleDirectionalShadowReversedZ(
     float3 normal,
     float3 lightDir)
 {
+    // Mirrors DirectionalShadowCalculation_Poisson in DefferedPixel_p.hlsl
+    // (the path that renders correct shadows), so the surfels see the same
+    // lit/shadowed result as the main lighting pass.
     float4 lightClip = mul(float4(worldPos, 1.0f), LightViewProjection);
 
-    float3 ndc = lightClip.xyz / lightClip.w;
+    float3 proj = lightClip.xyz / lightClip.w;
+    proj = proj * 0.5f + 0.5f;
 
-    float2 uv;
-    uv.x = ndc.x * 0.5f + 0.5f;
-    uv.y = -ndc.y * 0.5f + 0.5f;
+    // Outside the shadow map counts as lit (deferred pass does the same).
+    if (proj.x < 0.0f || proj.x > 1.0f ||
+        proj.y < 0.0f || proj.y > 1.0f ||
+        proj.z < 0.0f || proj.z > 1.0f)
+    {
+        return 1.0f;
+    }
 
-    float depth = ndc.z;
-
-    if (uv.x < 0.0f || uv.x > 1.0f || uv.y < 0.0f || uv.y > 1.0f)
-        return 0.0f;
-    float ShadowBias = 0.001f;
-    // Reversed-Z bias:
-    // For normal-Z you usually subtract bias.
-    // For reversed-Z, you usually add bias.
-    float NoL = saturate(dot(normal, normalize(-lightDir)));
-    float slopeBias = ShadowBias * (1.0f - NoL);
-
-    float compareDepth = depth + ShadowBias + slopeBias;
+    float3 L = normalize(-lightDir);
+    float bias = max(0.001f * (1.0f - saturate(dot(normalize(normal), L))), 0.0001f);
 
     return ShadowMap.SampleCmpLevelZero(
         ShadowSampler,
-        uv,
-        compareDepth
+        proj.xy,
+        proj.z + bias
     );
 }
 void AtomicAddRGB(uint index, float3 value)
 {
     value = max(value, 0.0f);
 
-    // Debug clamp to avoid huge white speckles.
-    value = min(value, 1.0f.xxx);
+    // Clamp only extreme values to avoid uint overflow / speckles (was 1.0, which hid intensity changes).
+    value = min(value, 1000.0f.xxx);
 
     uint3 packed = (uint3)min(value * RadianceScale, 4000000000.0f);
 
@@ -120,7 +118,9 @@ void main(uint3 id : SV_DispatchThreadID)
     if (shadow <= 0.001f)
         return;
 
-    float area = clamp(s.Area, 0.001f, 0.03f);
+    // Merged surfels accumulate area, so don't crush them to 0.03.
+    // Cap at roughly a MergeDistance (0.2) disc: pi * 0.2^2 ~= 0.125.
+    float area = clamp(s.Area, 0.0001f, 0.125f);
 
     float3 bounce =
         LightColor *

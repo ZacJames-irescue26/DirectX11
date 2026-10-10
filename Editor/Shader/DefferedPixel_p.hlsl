@@ -1,4 +1,5 @@
 #include "include/GPUProbe.hlsli"
+#include "include/PBR.hlsli"
 // Textures 
 
 
@@ -16,12 +17,18 @@ Texture2D Depthtexture2 : register(t10);
 Texture2D Depthtexture3 : register(t11);
 Texture2D DepthBuffer : register(t12);
 Texture2D DirectionalSM : register(t13);
-StructuredBuffer<GPUProbe> Probes : register(t14);
-SamplerState objSamplerState : SAMPLER : register(s0);
-SamplerState irradianceSamplerstate : SAMPLER : register(s1);
-SamplerComparisonState ShadowSampler : register(s2);
 
-#define PI 3.141595
+StructuredBuffer<GPUProbe> Probes : register(t14);
+Texture2D Lightmap : register(t15);
+StructuredBuffer<GPUPointLight> PointLights : register(t16);
+StructuredBuffer<GPUSpotLight> SpotLights : register(t17);
+
+SamplerState objSamplerState : SAMPLER : register(s0);
+SamplerState irradianceSamplerstate : SAMPLER: register(s1);
+SamplerComparisonState ShadowSampler : register(s2);
+SamplerState LightmapSampler : SAMPLER : register(s3);
+
+
 // Constants 
 
 #define NUM_CASCADES 4
@@ -57,7 +64,25 @@ cbuffer ProbeVolumeCB : register(b2)
     uint ProbeCount;
     uint UseGI;
     uint ShowGIOnly;
-    float Padding;
+    float GIIntensity;
+
+    float3 GridMin;
+    float GridSpacing;
+
+    uint3 GridCount;
+    float GINormalBias;
+};
+
+cbuffer DirectionalLightCB : register(b3)
+{
+    GPUDirectionalLight DirLight;
+}
+cbuffer LightCountCB : register(b4)
+{
+    uint PointLightCount;
+    uint SpotLightCount;
+    uint HasLightMap;
+    float LightCountPadding;
 };
 struct CastLight
 {
@@ -359,69 +384,44 @@ float3 Eval_ParalLight(float3 lightdir, const float3 N)
 
 
 // Helper function for extracting G-Buffer attributes  
-void GetGBufferAttributes( in float2 screenPos, out float3 normal,  out float3 position,  
-out float3 diffuseAlbedo, out float3 specularAlbedo,  
-out float specularPower)  
-{ 
+//void GetGBufferAttributes(
+//    in float2 screenPos,
+//    out float3 normal,
+//    out float3 position,
+//    out float3 diffuseAlbedo,
+//    out float Rough,
+//    out float2 LightTexcoords
+//)
+//{
+//    normal = NormalTexture.Sample(objSamplerState, screenPos).xyz;
+//    position = PositionTexture.Sample(objSamplerState, screenPos).xyz;
+//    diffuseAlbedo = DiffuseAlbedoTexture.Sample(objSamplerState, screenPos).xyz;
+//
+//    float4 rghtexcoord = SpecularAlbedoTexture.Sample(objSamplerState, screenPos);
+//
+//    Rough = rghtexcoord.x;
+//    LightTexcoords = rghtexcoord.yz;
+//}
 
-     // Determine our indices for sampling the texture based on the current  
-    // screen position  
-    int3 sampleIndices = int3( screenPos.xy, 0); 
-     normal = NormalTexture.Sample(objSamplerState, screenPos).xyz;  
-    position = PositionTexture.Sample(objSamplerState, screenPos).xyz;
-    diffuseAlbedo = DiffuseAlbedoTexture.Sample(objSamplerState, screenPos).xyz;
-    float4 spec = SpecularAlbedoTexture.Sample(objSamplerState, screenPos);
-    specularAlbedo = spec.xyz;  
-    specularPower = 1.0;  
-}  
-
-// Calculates the lighting term for a single G-Buffer texel  
-// ----------------------------------------------------------------------------
-float DistributionGGX(float3 N, float3 H, float roughness)
+void GetGBufferAttributes(
+    int2 pixelCoord,
+    out float3 normal,
+    out float3 position,
+    out float3 diffuseAlbedo,
+    out float roughness,
+    out float2 lightUV
+)
 {
-    float a = roughness * roughness;
-    float a2 = a * a;
-    float NdotH = max(dot(N, H), 0.0);
-    float NdotH2 = NdotH * NdotH;
-	
-    float nom = a2;
-    float denom = (NdotH2 * (a2 - 1.0) + 1.0);
-    denom = PI * denom * denom;
+    normal = NormalTexture.Load(int3(pixelCoord, 0)).xyz;
+    position = PositionTexture.Load(int3(pixelCoord, 0)).xyz;
+    diffuseAlbedo = DiffuseAlbedoTexture.Load(int3(pixelCoord, 0)).xyz;
 
-    return nom / denom;
-}
-// ----------------------------------------------------------------------------
-float GeometrySchlickGGX(float NdotV, float roughness)
-{
-    float r = (roughness + 1.0);
-    float k = (r * r) / 8.0;
+    float4 packed = SpecularAlbedoTexture.Load(int3(pixelCoord, 0));
 
-    float nom = NdotV;
-    float denom = NdotV * (1.0 - k) + k;
+    roughness = packed.x;
+    lightUV = packed.yz;
+}
 
-    return nom / denom;
-}
-// ----------------------------------------------------------------------------
-float GeometrySmith(float3 N, float3 V, float3 L, float roughness)
-{
-    float NdotV = max(dot(N, V), 0.0);
-    float NdotL = max(dot(N, L), 0.0);
-    float ggx2 = GeometrySchlickGGX(NdotV, roughness);
-    float ggx1 = GeometrySchlickGGX(NdotL, roughness);
-
-    return ggx1 * ggx2;
-}
-// ----------------------------------------------------------------------------
-float3 fresnelSchlick(float cosTheta, float3 F0)
-{
-    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
-}
-// ----------------------------------------------------------------------------
-float3 fresnelSchlickRoughness(float cosTheta, float3 F0, float roughness)
-{
-    return F0 + (max(float3(1.0 - roughness, 1.0 - roughness, 1.0 - roughness), F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
-}
-// Lighting pixel shader 
 
 struct FSInput
 {
@@ -551,6 +551,60 @@ float4 main_debugViewZ(float3 worldPos)
     // (assumes your scene’s Z ? [–1,+1]; tweak as needed)
     return float4(v, v, v, 1);
 }
+// Smooth GI: trilinear blend of the 8 probes of the grid cell around P.
+// Index layout matches CreateProbeGrid: x + y*cx + z*cx*cy.
+float3 SampleProbeGITrilinear(float3 P, float3 N)
+{
+    if (ProbeCount == 0 || GridSpacing <= 0.0f)
+        return 0.0f;
+
+    // Push the sample point off the surface a bit: reduces leaking and
+    // stops walls snapping to the probe that sits behind them.
+    float3 samplePos = P + N * (GridSpacing * GINormalBias);
+
+    int3 maxIdx = int3(GridCount) - 1;
+    float3 g = clamp((samplePos - GridMin) / GridSpacing, 0.0f, float3(maxIdx));
+    int3 base = min(int3(floor(g)), max(maxIdx - 1, 0));
+    float3 t = saturate(g - float3(base));
+
+    float3 gi = 0.0f;
+    float weightSum = 0.0f;
+    float3 giAll = 0.0f;      // fallback if every neighbour probe is invalid
+    float weightSumAll = 0.0f;
+
+    [unroll]
+    for (int i = 0; i < 8; ++i)
+    {
+        int3 off = int3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+        int3 c = min(base + off, maxIdx);
+
+        uint idx = (uint)c.x + (uint)c.y * GridCount.x + (uint)c.z * GridCount.x * GridCount.y;
+        if (idx >= ProbeCount)
+            continue;
+
+        float3 tw = lerp(1.0f - t, t, float3(off));
+        float w = tw.x * tw.y * tw.z;
+
+        // Down-weight probes behind the surface (soft, so it never hits zero).
+        float3 toProbe = normalize(Probes[idx].Position - P + 1e-4f);
+        float facing = dot(toProbe, N) * 0.5f + 0.5f;
+        w *= facing * facing + 0.05f;
+
+        float3 s = SampleAmbientCube(Probes[idx], N);
+        giAll += s * w;
+        weightSumAll += w;
+
+        // Pad0 = 1 for valid probes, 0 for probes inside geometry (set at bake).
+        float valid = Probes[idx].Pad0;
+        gi += s * w * valid;
+        weightSum += w * valid;
+    }
+
+    if (weightSum > 0.0001f)
+        return gi / weightSum;
+    return giAll / max(weightSumAll, 0.0001f);
+}
+
 float3 SampleProbeGI4(float3 P, float3 N)
 {
     uint bestIndex[4] = { 0, 0, 0, 0 };
@@ -602,125 +656,195 @@ float3 SampleProbeGI4(float3 P, float3 N)
 
     return gi / max(weightSum, 0.0001f);
 }
-float4 main( FSInput screenPos): SV_Target0  
-{  
-    float3 N, P, albedo, spec;
-    float roughness, metalness, ao;
+float4 main(FSInput screenPos) : SV_Target0
+{
+   int2 pixelCoord = int2(screenPos.outPosition.xy);
 
-    GetGBufferAttributes(screenPos.OutTexCoord, N, P, albedo, spec, metalness);
+    float3 N, P, albedo;
+    float roughness;
+    float2 lightUV;
+
+    GetGBufferAttributes(
+        pixelCoord,
+        N,
+        P,
+        albedo,
+        roughness,
+        lightUV
+    );
+
     P = ReconstructWorldPosFromDepth(screenPos.OutTexCoord);
+
     if (length(P.xyz) == 0.0f)
     {
-    // No geometry, output skybox sample
         return SkyBoxMap.Sample(
-        irradianceSamplerstate, ReconstructWorldPosFromDepth(screenPos.OutTexCoord));
+            irradianceSamplerstate,
+            normalize(ReconstructWorldPosFromDepth(screenPos.OutTexCoord))
+        );
     }
-    //ao = spec.r;
-    roughness = spec.g;
-    metalness = 0.0f;
+
+    N = normalize(N);
+    float metalness = 0.0f;
+
     float3 V = normalize(CameraPos - P);
     float3 R = reflect(-V, N);
-   	// calculate reflectance at normal incidence; if dia-electric (like plastic) use F0 
-	// of 0.04 and if it's a metal, use the albedo color as F0 (metallic workflow)    
-    float3 F0 = float3(0.04, 0.04, 0.04);
+
+    float3 F0 = float3(0.04f, 0.04f, 0.04f);
     F0 = lerp(F0, albedo, metalness);
-    	// reflectance equation
-    float3 Lo = float3(0.0, 0.0, 0.0);
-    float comp;
-    [unroll]
-    for (int i = 0; i < 1; i++)
+
+    // ------------------------------------------------------------
+    // Direct lighting
+    // ------------------------------------------------------------
+
+    float3 dirLo = EvalDirectionalLightPBR(
+        DirLight,
+        P,
+        N,
+        V,
+        albedo,
+        roughness,
+        metalness,
+        F0
+    );
+
+    float3 dirL = normalize(-DirLight.Direction);
+
+    float shadow = DirectionalShadowCalculation_Poisson(
+        P,
+        N,
+        dirL
+    );
+
+    dirLo *= 1.0f - shadow;
+
+    float3 pointSpotLo = float3(0.0f, 0.0f, 0.0f);
+
+    for (uint i = 0; i < PointLightCount; ++i)
     {
-        float3 WorldPos = P;
-		// calculate per-light radiance
-        float3 L = normalize(-LightDirection); // Use direction as-is
-        float3 H = normalize(L + V);
-        float3 radiance = Eval_ParalLight(-LightDirection, N); // No attenuation for directional light
-
-		// Cook-Torrance BRDF
-        float NDF = DistributionGGX(N, H, roughness);
-        float G = GeometrySmith(N, V, L, roughness);
-        float3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
-
-        float3 numerator = NDF * G * F;
-        float denominator = mul(mul(4, max(dot(N, V), 0.0)), max(dot(N, L), 0.0)) + 0.0001; // + 0.0001 to prevent divide by zero
-        float3 specular = numerator / denominator;
-
-		// kS is equal to Fresnel
-        float3 kS = F;
-		// for energy conservation, the diffuse and specular light can't
-		// be above 1.0 (unless the surface emits light); to preserve this
-		// relationship the diffuse component (kD) should equal 1.0 - kS.
-        float3 kD = float3(1.0, 1.0, 1.0) - kS;
-		// multiply kD by the inverse metalness such that only non-metals 
-		// have diffuse lighting, or a linear blend if partly metal (pure metals
-		// have no diffuse light).
-        kD *= 1.0 - metalness;
-
-		// scale light by NdotL
-        float NdotL = max(dot(N, L), 0.0);
-
-		// add to outgoing radiance Lo
-        Lo += (kD * albedo / PI + specular) * radiance * NdotL; // note that we already multiplied the BRDF by the Fresnel (kS) so we won't multiply by kS again
-       
-       // Lo *= (1.0f-DirectionalShadowCalculation(P, N, LightDirection));
-        
+        pointSpotLo += EvalPointLightPBR(
+            PointLights[i],
+            P,
+            N,
+            V,
+            albedo,
+            roughness,
+            metalness,
+            F0
+        );
     }
-    float3 F = fresnelSchlickRoughness(max(dot(N, V), 0.0), F0, roughness);
-	// ambient lighting (note that the next IBL tutorial will replace 
-	// this ambient lighting with environment lighting).
-    // ambient lighting (we now use IBL as the ambient term)
-    float3 kS = fresnelSchlickRoughness(max(dot(N, V), 0.0), F0, roughness);
-    float3 kD = 1.0 - kS;
-    kD *= 1.0 - metalness;
-    float3 irradiance = irradianceMap.Sample(irradianceSamplerstate, N).rgb;
+
+    for (uint i = 0; i < SpotLightCount; ++i)
+    {
+        pointSpotLo += EvalSpotLightPBR(
+            SpotLights[i],
+            P,
+            N,
+            V,
+            albedo,
+            roughness,
+            metalness,
+            F0
+        );
+    }
+
+    float3 directLighting = dirLo + pointSpotLo;
+
+    // ------------------------------------------------------------
+    // IBL / ambient
+    // ------------------------------------------------------------
+
+    float3 F = fresnelSchlickRoughness(
+        max(dot(N, V), 0.0f),
+        F0,
+        roughness
+    );
+
+    float3 kS = F;
+    float3 kD = 1.0f - kS;
+    kD *= 1.0f - metalness;
+
+    float3 irradiance = irradianceMap.Sample(
+        irradianceSamplerstate,
+        N
+    ).rgb;
+
     float3 diffuse = irradiance * albedo;
 
-        // sample both the pre-filter map and the BRDF lut and combine them together as per the Split-Sum approximation to get the IBL specular part.
-    const float MAX_REFLECTION_LOD = 4.0;
-    float3 prefilteredColor = prefilterMap.SampleLevel(irradianceSamplerstate, R, roughness * MAX_REFLECTION_LOD).rgb;
+    const float MAX_REFLECTION_LOD = 4.0f;
 
+    float3 prefilteredColor = prefilterMap.SampleLevel(
+        irradianceSamplerstate,
+        R,
+        roughness * MAX_REFLECTION_LOD
+    ).rgb;
 
-    float2 brdf = brdfLUT.Sample(objSamplerState, float2(dot(N, V),  roughness)).rg;
-    float3 specular = prefilteredColor * (F * brdf.x + brdf.y);
-    
-    float3 L = normalize(-LightDirection);
-   // float shadow = DirectionalShadowCalculation_Poisson(P, N, L);
-    float shadow = DirectionalShadowCalculation_Poisson(P, N, L);
+    float2 brdf = brdfLUT.Sample(
+        objSamplerState,
+        float2(max(dot(N, V), 0.0f), roughness)
+    ).rg;
 
-    // Direct sun lighting
-    float3 direct = Lo * (1.0 - shadow);
+    float3 iblSpecular = prefilteredColor * (F * brdf.x + brdf.y);
 
-    // Indirect lighting should not fully hide shadows while debugging
     float ambientStrength = 0.005f;
-    float3 ambient = (kD * diffuse + specular) * ambientStrength;
+    float3 ambientLighting = (kD * diffuse + iblSpecular) * ambientStrength;
 
-    float3 gi = SampleProbeGI4(P, N);
+    // ------------------------------------------------------------
+    // Probe GI
+    // ------------------------------------------------------------
 
-    float3 indirect = albedo * gi;
-    float3 directLighting = direct;   // whatever your direct light result is
-    float3 ambientLighting = ambient; // optional fallback
     float3 color;
-    if (UseGI)
-    {
-         color = ambientLighting + directLighting + indirect;
 
+    if (UseGI != 0)
+    {
+        // Probes store incoming light; the surface reflects it tinted by its own
+        // colour (diffuse only, so metals reflect none). Without the albedo multiply
+        // the GI was added as untinted grey light and washed out every material.
+        float3 gi = SampleProbeGITrilinear(P, N) * GIIntensity;
+        float3 indirect = gi * albedo * (1.0f - metalness);
+
+        color = ambientLighting + directLighting + indirect;
     }
+    /*else if (UseGI != 0 && HasLightMap != 0)
+    {
+        float2 uv = lightUV;
+
+        // Debug only if needed:
+        // uv.y = 1.0f - uv.y;
+
+        float3 bakedGI = Lightmap.SampleLevel(
+            LightmapSampler,
+            uv,
+            0.0f
+        ).rgb;
+
+        // Use this if the texture is indirect lighting only:
+        float3 indirect = albedo * bakedGI;
+
+        color = ambientLighting + directLighting + indirect;
+    }*/
     else
     {
-         color = ambientLighting + directLighting;
+        color = ambientLighting + directLighting;
+    }
+    if (ShowGIOnly)
+    {
+        // Lightmap path below is disabled, so always show the probe GI.
+        // (Previously gi was left uninitialised -> black whenever HasLightMap was set.)
+        // Shows the incoming light at the probes (before the surface albedo), so
+        // colour bleeding shows up here as tinted light.
+        float3 gi = SampleProbeGITrilinear(P, N) * GIIntensity;
+        /*else
+        {
+            gi = Lightmap.Sample(LightmapSampler, lightUV).rgb;
+        }*/
+        return float4(gi, 1.0f);
     }
 
     // Tone map
-    color = color / (color + float3(1.0, 1.0, 1.0));
+    color = color / (color + float3(1.0f, 1.0f, 1.0f));
 
     // Gamma correct
-    color = pow(color, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
-   
-   if (ShowGIOnly)
-   {
-       return float4(gi,1.0);
+    color = pow(color, float3(1.0f / 2.2f, 1.0f / 2.2f, 1.0f / 2.2f));
 
-   }
     return float4(color, 1.0f);
 }
-

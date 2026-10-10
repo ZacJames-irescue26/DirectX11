@@ -23,7 +23,16 @@ namespace Engine
 
 		// Reversed depth:
 		sampDesc.ComparisonFunc = D3D11_COMPARISON_GREATER_EQUAL;
+		D3D11_SAMPLER_DESC desc{};
+		desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		desc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+		desc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+		desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+		desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+		desc.MinLOD = 0.0f;
+		desc.MaxLOD = D3D11_FLOAT32_MAX;
 
+		device->CreateSamplerState(&desc, LightmapSampler.GetAddressOf());
 		// Outside the shadow map should be treated as lit.
 		// For reversed depth, far/clear depth is 0, but for comparison sampling
 		// a border of 0 can fail GREATER_EQUAL checks.
@@ -96,6 +105,22 @@ namespace Engine
 
 		device->CreateShaderResourceView(FinalTexture.Get(), &srvDesc, &FinalSRV);
 
+
+		Utils::CreateStructuredBuffer<GPUPointLight>(
+			device,
+			MAX_POINT_LIGHTS,
+			PointLightBuffer,
+			PointLightSRV
+		);
+
+		Utils::CreateStructuredBuffer<GPUSpotLight>(
+			device,
+			MAX_SPOT_LIGHTS,
+			SpotLightBuffer,
+			SpotLightSRV
+		);
+
+
 	}
 
 	bool LightingPass::Initialize(ID3D11Device* device, ID3D11DeviceContext* deviceContext)
@@ -105,11 +130,12 @@ namespace Engine
 
 		COM_ERROR_IF_FAILED(CameraInfoConstantBuffer.Initialize(device, deviceContext) , "Failed to initialize constant buffer.");
 		COM_ERROR_IF_FAILED(ProbeVolumeConstantBuffer.Initialize(device, deviceContext), "Failed to initialize constant buffer.");
-	
+		COM_ERROR_IF_FAILED(DirectionalLightCB.Initialize(device, deviceContext), "Failed to initialize constant buffer.");
+		COM_ERROR_IF_FAILED(m_LightCountCB.Initialize(device, deviceContext), "Failed to initialize constant buffer.");
 	
 	}
 
-	void LightingPass::Draw(Graphics* gfx, GBufferSRV bufSRV, LightingSRVData SRVData, uint32_t probeCount)
+	void LightingPass::Draw(Scene& scene, Graphics* gfx, GBufferSRV bufSRV, LightingSRVData SRVData, uint32_t probeCount)
 	{
 		D3D11_VIEWPORT viewport;
 		viewport = {};
@@ -130,6 +156,7 @@ namespace Engine
 		gfx->SetSamplers();
 		gfx->GetDeviceContext()->PSSetSamplers(1, 1, HDRIsamplerState.GetAddressOf());
 		gfx->GetDeviceContext()->PSSetSamplers(2, 1, shadowSampler.GetAddressOf());
+		gfx->GetDeviceContext()->PSSetSamplers(3, 1, LightmapSampler.GetAddressOf());
 		gfx->SetInputLayout(this->m_DeferredvertexShader.GetInputLayout());
 
 		gfx->GetDeviceContext()->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -170,9 +197,72 @@ namespace Engine
 		ProbeVolumeConstantBuffer.data.ProbeCount = probeCount;
 		ProbeVolumeConstantBuffer.data.UseGI = useGI;
 		ProbeVolumeConstantBuffer.data.ShowGIOnly = ShowGIOnly;
+		ProbeVolumeConstantBuffer.data.GridMin = m_GridMin;
+		ProbeVolumeConstantBuffer.data.GridSpacing = m_GridSpacing;
+		ProbeVolumeConstantBuffer.data.GridCountX = m_GridCount[0];
+		ProbeVolumeConstantBuffer.data.GridCountY = m_GridCount[1];
+		ProbeVolumeConstantBuffer.data.GridCountZ = m_GridCount[2];
+		ProbeVolumeConstantBuffer.data.NormalBias = m_GINormalBias;
+		ProbeVolumeConstantBuffer.data.GIIntensity = m_GIIntensity;
 		ProbeVolumeConstantBuffer.ApplyChanges();
 		gfx->SetPSConstantBuffers(2, 1, ProbeVolumeConstantBuffer.GetAddressOf());
 		
+
+		// Point/spot lights are uploaded by UploadPunctualLights (Application calls it
+		// earlier in the frame so the surfel GI pass can use them too).
+		if (!m_LightsUploadedThisFrame)
+			UploadPunctualLights(scene, gfx->GetDeviceContext());
+		m_LightsUploadedThisFrame = false;
+		bool FoundDirLight = false;
+		bool FoundLightMap = false;
+		m_LightCountCB.data.HasLightMap = false; // reset every frame, it was never cleared
+		for (auto ent : scene.GetEntities())
+		{
+
+			if (ent->HasComponent<StaticMeshComponent>())
+			{
+				if (FoundLightMap)
+					continue;
+				auto mesh = ent->GetComponent<StaticMeshComponent>();
+				if (!mesh)
+					continue;
+				if(!mesh->HasLightmap)
+					continue;
+				gfx->GetDeviceContext()->PSSetShaderResources(15, 1, mesh->m_Lightmap->GetTextureResourceViewAddress());
+				m_LightCountCB.data.HasLightMap = true;
+				FoundLightMap = true;
+			}
+
+			if (ent->HasComponent<DirectionalLightComponent>())
+			{
+				if (FoundDirLight)
+					continue;
+				
+				auto dl = ent->GetComponent<DirectionalLightComponent>();
+
+				DirectionalLightCB.data.Direction = dl->Direction;
+				DirectionalLightCB.data.CastShadows = dl->CastShadows;
+				DirectionalLightCB.data.Radiance = dl->Radiance;
+				DirectionalLightCB.data.SoftShadows = dl->SoftShadows;
+
+				DirectionalLightCB.ApplyChanges();
+				gfx->SetPSConstantBuffers(3, 1, DirectionalLightCB.GetAddressOf());
+				FoundDirLight = true;
+			}
+		}
+
+		m_LightCountCB.data.PointLightCount = m_PointLightCount;
+		m_LightCountCB.data.SpotLightCount = m_SpotLightCount;
+
+		m_LightCountCB.ApplyChanges();
+
+		gfx->GetDeviceContext()->PSSetConstantBuffers(4,1, m_LightCountCB.GetAddressOf());
+
+		gfx->GetDeviceContext()->PSSetShaderResources(16, 1, PointLightSRV.GetAddressOf());
+		gfx->GetDeviceContext()->PSSetShaderResources(17, 1, SpotLightSRV.GetAddressOf());
+
+
+
 		gfx->SetInputLayout(this->m_DeferredvertexShader.GetInputLayout());
 		gfx->SetTopology(D3D11_PRIMITIVE_TOPOLOGY::D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
@@ -185,6 +275,93 @@ namespace Engine
 		gfx->GetDeviceContext()->PSSetShaderResources(0, 16, nullSRVs);
 		ID3D11SamplerState* nullSampler[1] = { nullptr };
 		gfx->GetDeviceContext()->PSSetSamplers(0, 1, nullSampler);
+	}
+
+	void LightingPass::UploadPunctualLights(Scene& scene, ID3D11DeviceContext* context)
+	{
+		std::vector<GPUPointLight> pointLights;
+		std::vector<GPUSpotLight> spotLights;
+
+		pointLights.reserve(MAX_POINT_LIGHTS);
+		spotLights.reserve(MAX_SPOT_LIGHTS);
+
+		for (auto ent : scene.GetEntities())
+		{
+			if (ent->HasComponent<PointLightComponent>())
+			{
+				if (pointLights.size() >= MAX_POINT_LIGHTS)
+					continue;
+
+				auto pl = ent->GetComponent<PointLightComponent>();
+				auto transform = ent->GetComponent<TransformComponent>();
+
+				if (!pl || !transform)
+					continue;
+
+				GPUPointLight gpuLight{};
+
+				gpuLight.Radiance = pl->Radiance;
+				gpuLight.Radius = pl->Radius;
+				gpuLight.Position = transform->Position;
+			
+				// Or fallback:
+				// gpuLight.Intensity = 1.0f;
+
+				pointLights.push_back(gpuLight);
+			}
+
+			if (ent->HasComponent<SpotLightComponent>())
+			{
+				if (spotLights.size() >= MAX_SPOT_LIGHTS)
+					continue;
+
+				auto sl = ent->GetComponent<SpotLightComponent>();
+				auto transform = ent->GetComponent<TransformComponent>();
+
+				if (!sl || !transform)
+					continue;
+
+				GPUSpotLight gpuLight{};
+
+				gpuLight.Radiance = sl->Radiance;
+				gpuLight.Radius = sl->Radius;
+				gpuLight.Position = transform->Position;
+
+				// Direction should be normalized.
+				gpuLight.Direction = sl->Direction;
+
+				// If your component stores radians, convert to cosine for the shader.
+				gpuLight.InnerCutoff = std::cos(sl->InnerCutoff);
+				gpuLight.OuterCutoff = std::cos(sl->OuterCutoff);
+
+				// If your component already stores cosines, use this instead:
+				// gpuLight.InnerCutoff = sl->InnerCutoff;
+				// gpuLight.OuterCutoff = sl->OuterCutoff;
+
+				spotLights.push_back(gpuLight);
+			}
+		}
+
+		m_PointLightCount = static_cast<uint32_t>(pointLights.size());
+		m_SpotLightCount = static_cast<uint32_t>(spotLights.size());
+
+		Utils::UpdateStructuredBuffer<GPUPointLight>(
+			context,
+			PointLightBuffer.Get(),
+			pointLights.data(),
+			static_cast<UINT>(pointLights.size()),
+			MAX_POINT_LIGHTS
+		);
+
+		Utils::UpdateStructuredBuffer<GPUSpotLight>(
+			context,
+			SpotLightBuffer.Get(),
+			spotLights.data(),
+			static_cast<UINT>(spotLights.size()),
+			MAX_SPOT_LIGHTS
+		);
+
+		m_LightsUploadedThisFrame = true;
 	}
 
 	void LightingPass::Draw(Graphics* gfx)
@@ -217,6 +394,8 @@ namespace Engine
 		ImGui::DragFloat3("Light Color", &LightColor.x, 0.1f);
 		ImGui::Checkbox("Use GI", &useGI);
 		ImGui::Checkbox("Show GI Only", &ShowGIOnly);
+		ImGui::SliderFloat("GI Normal Bias", &m_GINormalBias, 0.0f, 1.0f);
+		ImGui::DragFloat("GI Intensity", &m_GIIntensity, 0.05f, 0.0f, 50.0f);
 		ImGui::End();
 	}
 

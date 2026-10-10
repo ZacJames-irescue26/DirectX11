@@ -9,6 +9,7 @@ struct VS_INPUT
 {
     float3 inPos : POSITION;
     float2 inTexCoord : TEXCOORD;
+    float2 inLightTexCoord : LIGHTTEXCOORD;
     float3 inNormal : NORMAL;
     float3 inTangent : TANGENT;
     float3 inBiTangent : BITANGENT;
@@ -22,6 +23,7 @@ struct VS_OUTPUT
     float3 outTangent : TANGENT;
     float3 outBiTangent : BITANGENT;
     float3 outWorldPos : WORLD_POSITION;
+    float2 outLightTexCoord : LIGHTTEXCOORD;
 };
 
 VS_OUTPUT main(VS_INPUT input)
@@ -38,6 +40,7 @@ VS_OUTPUT main(VS_INPUT input)
     output.outNormal = normalize(mul(input.inNormal, normalMatrix));
     output.outTangent = normalize(mul(input.inTangent, normalMatrix));
     output.outBiTangent = normalize(mul(input.inBiTangent, normalMatrix));
+    output.outLightTexCoord = input.inLightTexCoord;
 
     return output;
 }

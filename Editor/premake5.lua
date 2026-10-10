@@ -22,7 +22,7 @@ shaderobjectfileoutput ("CompiledShaders/%%(Filename).cso")
 		"Shader/**.hlsl",
 		"Shader/**.hlslh",
 		"Shader/**.slh",
-		
+		"Shader/**.hlsli",
 	}
 
 	includedirs  {

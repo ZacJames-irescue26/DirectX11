@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include "pch.h"
+#include "src/Graphics/ConstantBufferTypes.h"
 namespace Utils
 {
 
@@ -61,14 +62,14 @@ namespace Utils
 		return std::string();
 	}
 
-	inline DirectX::XMFLOAT3 QuaternionToEuler(const DirectX::XMFLOAT4& q)
+	inline XMFLOAT3 QuaternionToEuler(const XMFLOAT4& q)
 	{
 		float x = q.x;
 		float y = q.y;
 		float z = q.z;
 		float w = q.w;
 
-		DirectX::XMFLOAT3 euler;
+		XMFLOAT3 euler;
 
 		// Pitch / X rotation
 		float sinp = 2.0f * (w * x + y * z);
@@ -78,7 +79,7 @@ namespace Utils
 		// Yaw / Y rotation
 		float siny = 2.0f * (w * y - z * x);
 		if (std::abs(siny) >= 1.0f)
-			euler.y = std::copysign(DirectX::XM_PIDIV2, siny);
+			euler.y = std::copysign(XM_PIDIV2, siny);
 		else
 			euler.y = std::asin(siny);
 
@@ -106,6 +107,82 @@ namespace Utils
 		{
 			return false;
 		}
+	}
+	template<typename T>
+	inline bool CreateStructuredBuffer(
+		ID3D11Device* device,
+		UINT maxElements,
+		Microsoft::WRL::ComPtr<ID3D11Buffer>& buffer,
+		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& srv
+	)
+	{
+		if (!device || maxElements == 0)
+			return false;
+
+		buffer.Reset();
+		srv.Reset();
+
+		D3D11_BUFFER_DESC bufferDesc{};
+		bufferDesc.ByteWidth = sizeof(T) * maxElements;
+		bufferDesc.Usage = D3D11_USAGE_DYNAMIC;
+		bufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		bufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		bufferDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+		bufferDesc.StructureByteStride = sizeof(T);
+
+		HRESULT hr = device->CreateBuffer(
+			&bufferDesc,
+			nullptr,
+			buffer.GetAddressOf()
+		);
+
+		if (FAILED(hr))
+			return false;
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = DXGI_FORMAT_UNKNOWN;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+		srvDesc.Buffer.FirstElement = 0;
+		srvDesc.Buffer.NumElements = maxElements;
+
+		hr = device->CreateShaderResourceView(
+			buffer.Get(),
+			&srvDesc,
+			srv.GetAddressOf()
+		);
+
+		return SUCCEEDED(hr);
+	}
+	template<typename T>
+	void UpdateStructuredBuffer(
+		ID3D11DeviceContext* context,
+		ID3D11Buffer* buffer,
+		const T* data,
+		UINT count,
+		UINT maxElements
+	)
+	{
+		if (!context || !buffer)
+			return;
+
+		count = std::min(count, maxElements);
+
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		HRESULT hr = context->Map(
+			buffer,
+			0,
+			D3D11_MAP_WRITE_DISCARD,
+			0,
+			&mapped
+		);
+
+		if (FAILED(hr))
+			return;
+
+		memset(mapped.pData, 0, sizeof(T) * maxElements);
+		memcpy(mapped.pData, data, sizeof(T) * count);
+
+		context->Unmap(buffer, 0);
 	}
 }
 

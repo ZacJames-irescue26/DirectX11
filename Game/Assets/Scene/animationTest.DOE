@@ -234,7 +234,7 @@
                     "Awake": true,
                     "ColliderPos": [
                         0.0,
-                        0.0,
+                        4.0,
                         0.0
                     ],
                     "Friction": 0.0,
@@ -251,7 +251,7 @@
                 "TransformComponent": {
                     "Position": [
                         -32.20000076293945,
-                        8.600000381469727,
+                        0.0,
                         2.5
                     ],
                     "Rotation": [

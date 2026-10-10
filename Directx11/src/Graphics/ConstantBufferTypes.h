@@ -156,6 +156,29 @@ struct ComputeLightCB
 	XMMATRIX LightSpaceMatrix;
 };
 
+struct SurfelLocalLightsCB
+{
+	uint32_t PointLightCount;
+	uint32_t SpotLightCount;
+	float LocalLightGIScale; // multiplier on point/spot bounce
+	float Padding;
+};
+
+struct ProbeGatherCB
+{
+	uint32_t ProbeCount;
+	float InfluenceRadius;
+	float MaxSurfelArea;
+	float Padding;
+};
+
+// A brick is a contiguous run of surfels (surfel buffer is sorted by brick).
+struct GPUSurfelBrick
+{
+	uint32_t SurfelOffset;
+	uint32_t SurfelCount;
+};
+
 struct ComputeNormalizeCB
 {
 	uint32_t ProbeCount;
@@ -168,7 +191,59 @@ struct ProbeVolumeCB
 	uint32_t ProbeCount;
 	uint32_t UseGI;
 	uint32_t ShowGIOnly;
-	float Padding;
+	float GIIntensity = 1.0f;
+
+	XMFLOAT3 GridMin = { 0,0,0 };
+	float GridSpacing = 0.0f;
+
+	uint32_t GridCountX = 0;
+	uint32_t GridCountY = 0;
+	uint32_t GridCountZ = 0;
+	float NormalBias = 0.25f; // fraction of spacing to push the sample point along the normal
 };
 
+struct GPUDirectionalLight
+{
+	XMFLOAT3 Radiance;
+	bool CastShadows;
+	XMFLOAT3 Direction;
+	bool SoftShadows;
+
+};
+
+
+struct alignas(16) GPUPointLight
+{
+
+	XMFLOAT3 Radiance;
+	float MinRadius;
+	XMFLOAT3 Position;
+	float Radius;
+	uint32_t CastsShadows; // uint, not bool: HLSL bool/uint is 4 bytes, C++ bool is 1
+	uint32_t SoftShadows;
+	float Falloff;
+	uint pad;
+};
+
+struct alignas(16) GPUSpotLight
+{
+
+	XMFLOAT3 Radiance;
+	float Radius;
+	XMFLOAT3 Direction;
+	float InnerCutoff;
+	XMFLOAT3 Position;
+	float OuterCutoff;
+	uint32_t CastsShadows; // uint, not bool: matches HLSL layout
+	uint32_t SoftShadows;
+	float Falloff;
+	uint pad;
+};
+struct alignas(16) LightCountCB
+{
+	uint32_t PointLightCount;
+	uint32_t SpotLightCount;
+	uint32_t HasLightMap;
+	float LightCountPadding;
+};
 }

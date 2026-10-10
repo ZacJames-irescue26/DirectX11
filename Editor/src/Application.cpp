@@ -9,6 +9,8 @@
 #include "src/Utils.h"
 #include "Scripting/SciptMouse.h"
 #include "Scripting/ScriptController.h"
+#include "Graphics/LoadLightsFromScene.h"
+#include <cstring>
 
 
 void Application::Initialize(HINSTANCE hInstance, std::string window_title, std::string window_class, int width, int height)
@@ -35,7 +37,7 @@ void Application::OnCreate()
 	auto newscene = std::make_unique<Scene>();
 	m_Scene = std::move(newscene);
 
-
+	
 	gfx.camera.SetPosition(0.0,3.0,0.0);
 	auto newDebugRenderer = std::make_unique<Engine::DebugRenderer>();
 	m_DebugRenderer = std::move(newDebugRenderer);
@@ -61,10 +63,22 @@ void Application::OnCreate()
 
 	sponzaProbes.Min = SceneAABB.Minf();
 	sponzaProbes.Max = SceneAABB.Maxf();
-	sponzaProbes.Spacing = 20.f;
-	sponzaProbes.CaptureRadius = 40.0f;
+	sponzaProbes.Spacing = 10.f;       // was 20 - denser grid = less blocky GI
+	sponzaProbes.CaptureRadius = 30.0f; // keep > spacing so neighbouring probes overlap
+
+	// Start the grid half a cell inside the bounds so the bottom layer floats above
+	// the floor (and the edge layers sit inside the walls' bounds) instead of lying
+	// on/in the geometry.
+	sponzaProbes.Min.x += sponzaProbes.Spacing * 0.5f;
+	sponzaProbes.Min.y += sponzaProbes.Spacing * 0.5f;
+	sponzaProbes.Min.z += sponzaProbes.Spacing * 0.5f;
 
 	m_Probes = CreateProbeGrid(sponzaProbes);
+	{
+		uint32_t cx, cy, cz;
+		GetProbeGridCounts(sponzaProbes, cx, cy, cz);
+		m_LightingPass.SetProbeGrid(sponzaProbes.Min, sponzaProbes.Spacing, cx, cy, cz);
+	}
 	
 	m_ProbeCubemap.Initialize(gfx.GetDevice(), gfx.GetDeviceContext(), 64, m_Probes);
 	
@@ -582,7 +596,27 @@ void Application::RenderFrame()
 	//Square
 	m_ShadowPass.Draw(&gfx, *m_Scene);
 	//BackgroundCubeMap();
-	m_ProbeCubemap.LightSurfels(&gfx,m_ShadowPass.GetDirSRV(), m_ShadowPass.GetDirShadowMatrix(), m_ShadowPass.GetLightDir(), m_LightingPass.GetLightColor());
+	// Light the surfels with the same directional light the deferred pass uses.
+	XMFLOAT3 surfelLightDir = m_ShadowPass.GetLightDir();
+	XMFLOAT3 surfelLightColor = m_LightingPass.GetLightColor();
+	for (auto ent : m_Scene->GetEntities())
+	{
+		if (ent->HasComponent<DirectionalLightComponent>())
+		{
+			auto dl = ent->GetComponent<DirectionalLightComponent>();
+			if (dl)
+			{
+				surfelLightDir = dl->Direction;
+				surfelLightColor = dl->Radiance;
+			}
+			break;
+		}
+	}
+	// Upload point/spot lights now so the surfel GI can bounce them too.
+	m_LightingPass.UploadPunctualLights(*m_Scene, gfx.GetDeviceContext());
+	m_ProbeCubemap.LightSurfels(&gfx, m_ShadowPass.GetDirSRV(), m_ShadowPass.GetDirShadowMatrix(), surfelLightDir, surfelLightColor,
+		m_LightingPass.GetPointLightSRV(), m_LightingPass.GetPointLightCount(),
+		m_LightingPass.GetSpotLightSRV(), m_LightingPass.GetSpotLightCount());
 	m_ProbeCubemap.NormalizeAndAccumilate(&gfx);
 	LightingSRVData data;
 	data.IrradianceSRV = m_IrradianceConvolution.GetSRVRenderTarget()[0];
@@ -596,7 +630,7 @@ void Application::RenderFrame()
 	data.CascadeShadowMapSRV[3] = m_ShadowPass.GetCascades(3);
 	data.ProbesSRV = m_ProbeCubemap.GetProbesSRV();
 	m_LightingPass.SetLightMatrixBuffers(m_ShadowPass);
-	m_LightingPass.Draw(&gfx, m_GBuffer.GetGBufferSRV(), data, m_Probes.size());
+	m_LightingPass.Draw(*m_Scene, &gfx, m_GBuffer.GetGBufferSRV(), data, m_Probes.size());
 
 	if (m_DrawDebug)
 	{
@@ -617,20 +651,33 @@ void Application::RenderFrame()
 	m_ShadowPass.ImGuiPass();
 	m_SceneHierarchyPanel->OnImGuiRender();
 	m_LightingPass.ImGuiPass();
+	m_ProbeCubemap.ImGuiPass();
 	ImGui::Begin("NavMesh");
 	if (ImGui::Button("Generate NavMesh"))
 	{
 		m_Scene->CreateNavMesh();
 	}
 	ImGui::End();
-	
+	ImGui::Begin("Scene");
+	char LightpathBuffer[512] = {};
+	strncpy_s(LightpathBuffer, sizeof(LightpathBuffer), m_LightsScene.c_str(), _TRUNCATE);
+
+	if (ImGui::InputText("Light Map File Path", LightpathBuffer, sizeof(LightpathBuffer)))
+	{
+		m_LightsScene = std::string(LightpathBuffer);
+	}
+	if (ImGui::Button("Load Lights"))
+	{
+		LoadLightsFromScene::LoadLights(*m_Scene, Engine::Project::ResolveAssetPath(m_LightsScene).string());
+	}
+	ImGui::End();
 	ImGui::Begin("Settings");
 	ImGui::Checkbox("Draw Debug", &m_DrawDebug);
 	if (ImGui::Button("GenerateProbes"))
 	{
 		generateProbes = true;
 	}
-
+	
 	if (!m_Scene->IsPlaying())
 	{
 		if (ImGui::Button("Play"))

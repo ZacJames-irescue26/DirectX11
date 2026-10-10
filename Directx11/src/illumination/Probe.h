@@ -35,6 +35,16 @@ namespace Engine
 		float Spacing;
 		float CaptureRadius;
 	};
+	// Number of probes along each axis. Uses the exact same loops as CreateProbeGrid
+	// so the counts always match. Probe index = x + y*cx + z*cx*cy.
+	inline void GetProbeGridCounts(const ProbeVolumeDesc& desc, uint32_t& cx, uint32_t& cy, uint32_t& cz)
+	{
+		cx = cy = cz = 0;
+		for (float z = desc.Min.z; z <= desc.Max.z; z += desc.Spacing) ++cz;
+		for (float y = desc.Min.y; y <= desc.Max.y; y += desc.Spacing) ++cy;
+		for (float x = desc.Min.x; x <= desc.Max.x; x += desc.Spacing) ++cx;
+	}
+
 	inline std::vector<Probe> CreateProbeGrid(const ProbeVolumeDesc& desc)
 	{
 		std::vector<Probe> probes;

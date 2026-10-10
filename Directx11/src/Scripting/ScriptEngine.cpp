@@ -592,7 +592,7 @@ namespace Engine
 	{
 		sol::table animation = m_Lua.create_named_table("Animation");
 
-		animation.set_function("Play", [](Entity& entity, const std::string& name, bool loop)
+		animation.set_function("Play", [](Entity& entity, const std::string& name)
 		{
 			auto* anim = entity.GetComponent<AnimatedMeshComponent>();
 

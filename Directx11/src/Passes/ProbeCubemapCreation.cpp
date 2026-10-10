@@ -6,8 +6,60 @@
 #include "Acceleration\Octree\Octree.h"
 #include "illumination\SurfelGenerator.h"
 #include "src/Graphics/Color.h"
+#include <algorithm>
 namespace Engine
 {
+	namespace
+	{
+		// Immutable (DEFAULT usage) structured buffer + SRV, optionally with a UAV.
+		template<typename T>
+		bool CreateStructuredBufferWithData(
+			ID3D11Device* device,
+			const std::vector<T>& data,
+			Microsoft::WRL::ComPtr<ID3D11Buffer>& buffer,
+			Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& srv,
+			Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView>* uav = nullptr)
+		{
+			buffer.Reset();
+			srv.Reset();
+			if (uav) uav->Reset();
+			if (!device || data.empty())
+				return false;
+
+			D3D11_BUFFER_DESC desc = {};
+			desc.ByteWidth = static_cast<UINT>(sizeof(T) * data.size());
+			desc.Usage = D3D11_USAGE_DEFAULT;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | (uav ? D3D11_BIND_UNORDERED_ACCESS : 0);
+			desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+			desc.StructureByteStride = sizeof(T);
+
+			D3D11_SUBRESOURCE_DATA init = {};
+			init.pSysMem = data.data();
+
+			if (FAILED(device->CreateBuffer(&desc, &init, buffer.GetAddressOf())))
+				return false;
+
+			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+			srvDesc.Format = DXGI_FORMAT_UNKNOWN;
+			srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+			srvDesc.Buffer.FirstElement = 0;
+			srvDesc.Buffer.NumElements = static_cast<UINT>(data.size());
+			if (FAILED(device->CreateShaderResourceView(buffer.Get(), &srvDesc, srv.GetAddressOf())))
+				return false;
+
+			if (uav)
+			{
+				D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+				uavDesc.Format = DXGI_FORMAT_UNKNOWN;
+				uavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+				uavDesc.Buffer.FirstElement = 0;
+				uavDesc.Buffer.NumElements = static_cast<UINT>(data.size());
+				if (FAILED(device->CreateUnorderedAccessView(buffer.Get(), &uavDesc, uav->GetAddressOf())))
+					return false;
+			}
+			return true;
+		}
+	}
 
 	bool ProbeCubemapCreationPass::Initialize(ID3D11Device* device, ID3D11DeviceContext* deviceContext, uint32_t faceSize, const std::vector<Probe>& probes)
 	{
@@ -16,6 +68,8 @@ namespace Engine
 
 		FaceSize = faceSize;
 		probeCount = probes.size();
+		m_Device = device;
+		m_Context = deviceContext;
 
 
 		D3D11_SAMPLER_DESC sampDesc = {};
@@ -245,6 +299,14 @@ namespace Engine
 		{
 			return false;
 		}
+		if (!m_SurfelDirectCS.Initialize(device, Project::GetEditorShaderPath("SurfelDirectLighting_c.cso").wstring().c_str()))
+		{
+			return false;
+		}
+		if (!m_GatherProbesCS.Initialize(device, Project::GetEditorShaderPath("GatherProbeBricks_c.cso").wstring().c_str()))
+		{
+			return false;
+		}
 		m_ConstantBufferSurfelCreation.Initialize(device, deviceContext);
 
 
@@ -396,6 +458,18 @@ namespace Engine
 
 		COM_ERROR_IF_FAILED(m_ConstantBufferSurfelLighting.Initialize(device, deviceContext), "Failed to make constant buffer");
 		COM_ERROR_IF_FAILED(m_ConstantBufferProbeAccum.Initialize(device, deviceContext), "Failed to make constant buffer");
+		COM_ERROR_IF_FAILED(m_ConstantBufferGather.Initialize(device, deviceContext), "Failed to make constant buffer");
+		COM_ERROR_IF_FAILED(m_ConstantBufferLocalLights.Initialize(device, deviceContext), "Failed to make constant buffer");
+
+		// Probe capture renders both faces so a probe inside a wall sees the wall's
+		// back faces (and is detected) instead of seeing straight through it.
+		{
+			D3D11_RASTERIZER_DESC rd = {};
+			rd.FillMode = D3D11_FILL_SOLID;
+			rd.CullMode = D3D11_CULL_NONE;
+			rd.DepthClipEnable = TRUE;
+			COM_ERROR_IF_FAILED(device->CreateRasterizerState(&rd, m_NoCullRasterizer.GetAddressOf()), "Failed to create probe rasterizer");
+		}
 
 
 
@@ -489,7 +563,11 @@ namespace Engine
 		Camera cam;
 		cam.SetPosition(probePosition.x,probePosition.y, probePosition.z);
 		cam.SetViewMartix(view);
-		cam.SetProjectionValues(XM_PIDIV2, 1.0, farPlane, nearPlane);
+		// SetProjectionValues takes DEGREES and (near, far) - it swaps near/far itself
+		// to build the reversed-Z projection. Was (XM_PIDIV2, 1, far, near): that is a
+		// 1.57 degree FOV (each face only saw a pinhole) and, with near/far swapped twice,
+		// normal Z - so the GREATER_EQUAL depth test kept the FARTHEST surface.
+		cam.SetProjectionValues(90.0f, 1.0f, nearPlane, farPlane);
 		return cam;
 	}
 	
@@ -625,7 +703,7 @@ namespace Engine
 
 		float area = dist * dist * pixelSolidAngle / cosTheta;
 
-		return std::clamp(area, 0.0001f, 0.05f);
+		return std::clamp(area, 0.0001f, 0.125f); // cap = merge disc area (was 0.05, which lost energy)
 	}
 	void ProbeCubemapCreationPass::Draw(Graphics* gfx)
 	{
@@ -645,6 +723,9 @@ namespace Engine
 
 		if (!context || pixelStep <= 0)
 			return;
+
+		uint32_t frontHits = 0;
+		uint32_t backHits = 0;
 
 		// The render targets must already be unbound before this.
 		context->CopyResource(AlbedoStaging.Get(), AlbedoTexture.Get());
@@ -776,6 +857,18 @@ namespace Engine
 					if (area <= 0.0f)
 						continue;
 
+					// Back face (surface faces away from the probe): the probe is behind
+					// or inside this geometry. Don't make a surfel from it, just count it.
+					{
+						XMVECTOR toProbe = XMVectorSubtract(XMLoadFloat3(&probe.Position), XMLoadFloat3(&position));
+						if (XMVectorGetX(XMVector3Dot(XMLoadFloat3(&normal), toProbe)) < 0.0f)
+						{
+							++backHits;
+							continue;
+						}
+						++frontHits;
+					}
+
 					Surfel candidate = {};
 					candidate.position = position;
 					candidate.normal = normal;
@@ -783,7 +876,11 @@ namespace Engine
 					candidate.radius = area;
 
 					// This is where the octree/builder does the sharing/merging.
-					builder.AddOrMerge(candidate);
+					uint32_t surfelIndex = builder.AddOrMerge(candidate);
+
+					// Remember that this probe can see this surfel (used to build its brick list).
+					if (probeIndex < m_ProbeVisibleSurfels.size())
+						m_ProbeVisibleSurfels[probeIndex].push_back(surfelIndex);
 				}
 			}
 
@@ -791,8 +888,13 @@ namespace Engine
 			context->Unmap(NormalStaging.Get(), subresource);
 			context->Unmap(DepthStaging.Get(), subresource);
 		}
-	
 
+		// Valid = sees some geometry, and almost none of it from behind.
+		const uint32_t total = frontHits + backHits;
+		const bool valid = total > 0 &&
+			static_cast<float>(backHits) / static_cast<float>(total) <= MaxBackfaceFraction;
+		if (probeIndex < m_ProbeValid.size())
+			m_ProbeValid[probeIndex] = valid ? 1 : 0;
 	}
 
 
@@ -886,14 +988,29 @@ namespace Engine
 		ID3D11DeviceContext* context = gfx->GetDeviceContext();
 
 		
-		AABB sceneBounds = AABB(XMFLOAT3(-50,-5,-100), XMFLOAT3(50,20,100));
+		// Spatial-hash builder: no fixed bounds (the old octree had hardcoded bounds
+		// and silently dropped every surfel outside them, so they never merged).
+		Engine::SurfelBuilder builder;
 
-		Engine::Octree surfelOctree(sceneBounds, 6);
-		Engine::SurfelBuilder builder(surfelOctree);
+		if (!probes.empty())
+		{
+			XMFLOAT3 pmin = probes[0].Position, pmax = probes[0].Position;
+			for (const Probe& p : probes)
+			{
+				pmin = { std::min(pmin.x, p.Position.x), std::min(pmin.y, p.Position.y), std::min(pmin.z, p.Position.z) };
+				pmax = { std::max(pmax.x, p.Position.x), std::max(pmax.y, p.Position.y), std::max(pmax.z, p.Position.z) };
+			}
+			ErrorLogger::Log("Probe grid: " + std::to_string(probes.size()) + " probes, bounds (" +
+				std::to_string(pmin.x) + ", " + std::to_string(pmin.y) + ", " + std::to_string(pmin.z) + ") -> (" +
+				std::to_string(pmax.x) + ", " + std::to_string(pmax.y) + ", " + std::to_string(pmax.z) + ")");
+		}
 
 		const int pixelStep = 4;
 		const bool reversedZ = true;
 		const bool albedoIsSRGB = false;
+
+		m_ProbeVisibleSurfels.assign(probes.size(), {});
+		m_ProbeValid.assign(probes.size(), 0);
 
 		for (uint32_t probeIndex = 0; probeIndex < probes.size(); ++probeIndex)
 		{
@@ -903,7 +1020,7 @@ namespace Engine
 
 			gfx->SetInputLayout(m_ProbeGBuffer.GetInputLayout());
 			gfx->SetTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-			gfx->SetRasterizerState();
+			context->RSSetState(m_NoCullRasterizer.Get());
 			gfx->SetBlendState();
 			gfx->SetSamplers();
 
@@ -949,7 +1066,170 @@ namespace Engine
 
 		ErrorLogger::Log("Merged surfel count: " + std::to_string(mergedSurfels.size()));
 
-		UploadMergedSurfelsToGPU(gfx->GetDevice(), mergedSurfels);
+		BuildBricksAndUpload(gfx->GetDevice(), mergedSurfels, probes);
+
+		// Write probe validity into Probe.Pad0 (gather pass preserves it).
+		{
+			std::vector<Probe> gpuProbes(probes.size());
+			uint32_t validCount = 0;
+			for (size_t i = 0; i < probes.size(); ++i)
+			{
+				gpuProbes[i] = {};
+				gpuProbes[i].Position = probes[i].Position;
+				gpuProbes[i].CaptureRadius = probes[i].CaptureRadius;
+				gpuProbes[i].Pad0 = m_ProbeValid[i] ? 1.0f : 0.0f;
+				validCount += m_ProbeValid[i];
+			}
+			if (!gpuProbes.empty())
+				context->UpdateSubresource(ProbeBuffer.Get(), 0, nullptr, gpuProbes.data(), 0, 0);
+			ErrorLogger::Log("Valid probes: " + std::to_string(validCount) + " / " + std::to_string(probes.size()) +
+				" (rest are inside geometry or see nothing)");
+		}
+
+		gfx->SetRasterizerState();
+	}
+
+	bool ProbeCubemapCreationPass::BuildBricksAndUpload(
+		ID3D11Device* device,
+		const std::vector<Surfel>& surfels,
+		const std::vector<Probe>& probes)
+	{
+		BrickCount = 0;
+		ProbeBrickListCount = 0;
+		BrickBuffer.Reset(); BrickSRV.Reset();
+		ProbeBrickRangeBuffer.Reset(); ProbeBrickRangeSRV.Reset();
+		ProbeBrickListBuffer.Reset(); ProbeBrickListSRV.Reset();
+		SurfelRadianceBuffer.Reset(); SurfelRadianceSRV.Reset(); SurfelRadianceUAV.Reset();
+
+		if (!device || surfels.empty())
+		{
+			UploadMergedSurfelsToGPU(device, surfels);
+			return false;
+		}
+
+		// ---- 1. Brick grid over the surfel bounds ----
+		XMFLOAT3 bmin = surfels[0].position;
+		XMFLOAT3 bmax = surfels[0].position;
+		for (const Surfel& s : surfels)
+		{
+			bmin.x = std::min(bmin.x, s.position.x); bmax.x = std::max(bmax.x, s.position.x);
+			bmin.y = std::min(bmin.y, s.position.y); bmax.y = std::max(bmax.y, s.position.y);
+			bmin.z = std::min(bmin.z, s.position.z); bmax.z = std::max(bmax.z, s.position.z);
+		}
+
+		const float bs = std::max(BrickSize, 0.01f);
+		const uint64_t nx = static_cast<uint64_t>(std::floor((bmax.x - bmin.x) / bs)) + 1;
+		const uint64_t ny = static_cast<uint64_t>(std::floor((bmax.y - bmin.y) / bs)) + 1;
+		const uint64_t nz = static_cast<uint64_t>(std::floor((bmax.z - bmin.z) / bs)) + 1;
+
+		auto cellOf = [&](float v, float lo, uint64_t n) -> uint64_t
+			{
+				float c = std::floor((v - lo) / bs);
+				if (c < 0.0f) c = 0.0f;
+				return std::min<uint64_t>(static_cast<uint64_t>(c), n - 1);
+			};
+		auto keyOf = [&](const XMFLOAT3& p) -> uint64_t
+			{
+				return cellOf(p.x, bmin.x, nx) + nx * (cellOf(p.y, bmin.y, ny) + ny * cellOf(p.z, bmin.z, nz));
+			};
+
+		// ---- 2. Sort surfels by brick; only non-empty bricks are stored ----
+		std::vector<std::pair<uint64_t, uint32_t>> order(surfels.size());
+		for (uint32_t i = 0; i < surfels.size(); ++i)
+			order[i] = { keyOf(surfels[i].position), i };
+		std::sort(order.begin(), order.end());
+
+		std::vector<Surfel> sorted;
+		sorted.reserve(surfels.size());
+		std::vector<uint32_t> surfelToBrick(surfels.size(), 0);
+		std::vector<GPUSurfelBrick> bricks;
+		std::vector<XMFLOAT3> brickMin, brickMax;
+
+		uint64_t lastKey = UINT64_MAX;
+		for (const auto& [key, oldIndex] : order)
+		{
+			const XMFLOAT3& p = surfels[oldIndex].position;
+			if (key != lastKey)
+			{
+				bricks.push_back({ static_cast<uint32_t>(sorted.size()), 0 });
+				brickMin.push_back(p);
+				brickMax.push_back(p);
+				lastKey = key;
+			}
+			const uint32_t b = static_cast<uint32_t>(bricks.size() - 1);
+			bricks[b].SurfelCount++;
+			brickMin[b] = { std::min(brickMin[b].x, p.x), std::min(brickMin[b].y, p.y), std::min(brickMin[b].z, p.z) };
+			brickMax[b] = { std::max(brickMax[b].x, p.x), std::max(brickMax[b].y, p.y), std::max(brickMax[b].z, p.z) };
+			surfelToBrick[oldIndex] = b;
+			sorted.push_back(surfels[oldIndex]);
+		}
+
+		// ---- 3. Per-probe brick lists: bricks holding surfels the probe saw, within range ----
+		std::vector<XMUINT2> ranges(probes.size(), XMUINT2(0, 0));
+		std::vector<uint32_t> list;
+		std::vector<uint32_t> stamp(bricks.size(), UINT32_MAX);
+		const float r2 = ProbeInfluenceRadius * ProbeInfluenceRadius;
+		uint32_t maxBricksPerProbe = 0;
+
+		for (uint32_t p = 0; p < probes.size(); ++p)
+		{
+			ranges[p].x = static_cast<uint32_t>(list.size());
+			const XMFLOAT3& pp = probes[p].Position;
+
+			if (p < m_ProbeVisibleSurfels.size())
+			{
+				for (uint32_t oldIndex : m_ProbeVisibleSurfels[p])
+				{
+					if (oldIndex >= surfelToBrick.size())
+						continue;
+					const uint32_t b = surfelToBrick[oldIndex];
+					if (stamp[b] == p)
+						continue; // already listed for this probe
+					stamp[b] = p;
+
+					// Closest distance from probe to the brick's bounds.
+					float dx = std::max({ brickMin[b].x - pp.x, 0.0f, pp.x - brickMax[b].x });
+					float dy = std::max({ brickMin[b].y - pp.y, 0.0f, pp.y - brickMax[b].y });
+					float dz = std::max({ brickMin[b].z - pp.z, 0.0f, pp.z - brickMax[b].z });
+					if (dx * dx + dy * dy + dz * dz > r2)
+						continue;
+
+					list.push_back(b);
+				}
+			}
+			ranges[p].y = static_cast<uint32_t>(list.size()) - ranges[p].x;
+			maxBricksPerProbe = std::max(maxBricksPerProbe, ranges[p].y);
+		}
+
+		BrickCount = static_cast<uint32_t>(bricks.size());
+		ProbeBrickListCount = static_cast<uint32_t>(list.size());
+		if (list.empty())
+			list.push_back(0); // D3D11 can't make a zero-sized buffer; ranges are all 0 so it's never read
+
+		// ---- 4. Upload ----
+		if (!UploadMergedSurfelsToGPU(device, sorted))
+			return false;
+
+		bool ok = true;
+		ok &= CreateStructuredBufferWithData(device, bricks, BrickBuffer, BrickSRV);
+		ok &= CreateStructuredBufferWithData(device, ranges, ProbeBrickRangeBuffer, ProbeBrickRangeSRV);
+		ok &= CreateStructuredBufferWithData(device, list, ProbeBrickListBuffer, ProbeBrickListSRV);
+
+		std::vector<XMFLOAT4> zeroRadiance(sorted.size(), XMFLOAT4(0, 0, 0, 0));
+		ok &= CreateStructuredBufferWithData(device, zeroRadiance, SurfelRadianceBuffer, SurfelRadianceSRV, &SurfelRadianceUAV);
+
+		ErrorLogger::Log(
+			"Surfel bricks: " + std::to_string(BrickCount) +
+			" bricks, " + std::to_string(ProbeBrickListCount) + " probe->brick links" +
+			" (max " + std::to_string(maxBricksPerProbe) + " per probe), " +
+			std::to_string(sorted.size()) + " surfels");
+
+		if (!ok)
+		{
+			ErrorLogger::Log("Failed to create surfel brick buffers");
+			GlobalSurfelCount = 0;
+		}
+		return ok;
 	}
 
 
@@ -958,132 +1238,189 @@ namespace Engine
 		ID3D11ShaderResourceView* ShadowSRV,
 		XMMATRIX Lightspacematrix,
 		XMFLOAT3 LightDir,
-		XMFLOAT3 LightColor)
+		XMFLOAT3 LightColor,
+		ID3D11ShaderResourceView* PointLightsSRV,
+		uint32_t PointLightCount,
+		ID3D11ShaderResourceView* SpotLightsSRV,
+		uint32_t SpotLightCount)
 	{
+		// Nothing baked yet (press GenerateProbes).
+		if (GlobalSurfelCount == 0 || !SurfelRadianceUAV || !BrickSRV)
+			return;
+
 		ID3D11DeviceContext* context = gfx->GetDeviceContext();
 
-		// Clear accumulation BEFORE lighting.
-		UINT clearValue[4] = { 0, 0, 0, 0 };
-		context->ClearUnorderedAccessViewUint(
-			ProbeAccumUAV.Get(),
-			clearValue
-		);
+		ID3D11ShaderResourceView* nullSRVs[5] = {};
 
+		// No buffer -> treat as no lights.
+		if (!PointLightsSRV) PointLightCount = 0;
+		if (!SpotLightsSRV) SpotLightCount = 0;
+		m_LastPointLightCount = PointLightCount;
+		m_LastSpotLightCount = SpotLightCount;
+		ID3D11UnorderedAccessView* nullUAVs[1] = {};
+		UINT nullCounts[1] = { UINT(-1) };
+
+		// ---------------- Pass 1: light each surfel once ----------------
 		m_ConstantBufferSurfelLighting.data.LightColor = LightColor;
 		m_ConstantBufferSurfelLighting.data.LightDirection = LightDir;
-		m_ConstantBufferSurfelLighting.data.LightIntensity = 5.0f;
+		m_ConstantBufferSurfelLighting.data.LightIntensity = 1.0f; // Radiance from DirectionalLightComponent already includes intensity
 		m_ConstantBufferSurfelLighting.data.ProbeCount = probeCount;
-		m_ConstantBufferSurfelLighting.data.RadianceScale = RadianceScale;
+		m_ConstantBufferSurfelLighting.data.RadianceScale = 1.0f;  // unused now (no atomics)
 		m_ConstantBufferSurfelLighting.data.SurfelCount = GlobalSurfelCount;
-		m_ConstantBufferSurfelLighting.data.ProbeInfluenceRadius = 40.0f; // start here
+		m_ConstantBufferSurfelLighting.data.ProbeInfluenceRadius = ProbeInfluenceRadius;
 		m_ConstantBufferSurfelLighting.data.LightSpaceMatrix = Lightspacematrix;
 		m_ConstantBufferSurfelLighting.ApplyChanges();
 
-		ID3D11Buffer* cbs[] =
-		{
-			m_ConstantBufferSurfelLighting.Get()
-		};
+		context->CSSetConstantBuffers(0, 1, m_ConstantBufferSurfelLighting.GetAddressOf());
 
-		context->CSSetConstantBuffers(0, 1, cbs);
+		m_ConstantBufferLocalLights.data.PointLightCount = PointLightCount;
+		m_ConstantBufferLocalLights.data.SpotLightCount = SpotLightCount;
+		m_ConstantBufferLocalLights.data.LocalLightGIScale = LocalLightGIScale;
+		m_ConstantBufferLocalLights.data.Padding = 0.0f;
+		m_ConstantBufferLocalLights.ApplyChanges();
+		context->CSSetConstantBuffers(1, 1, m_ConstantBufferLocalLights.GetAddressOf());
 
-		ID3D11ShaderResourceView* srvs[] =
+		ID3D11ShaderResourceView* lightSRVs[] =
 		{
-			GlobalSurfelSRV.Get(),   // t0
-			ProbePositionSRV.Get(),   // t1
-			ShadowSRV
+			GlobalSurfelSRV.Get(), // t0
+			ShadowSRV,             // t1
+			PointLightsSRV,        // t2
+			SpotLightsSRV          // t3
 		};
-
-		context->CSSetShaderResources(0, 3, srvs);
-		context->CSSetSamplers(0,1, shadowSampler.GetAddressOf());
-		ID3D11UnorderedAccessView* uavs[] =
-		{
-			ProbeAccumUAV.Get()
-		};
+		context->CSSetShaderResources(0, 4, lightSRVs);
+		context->CSSetSamplers(0, 1, shadowSampler.GetAddressOf());
 
 		UINT initialCounts[] = { UINT(-1) };
+		context->CSSetUnorderedAccessViews(0, 1, SurfelRadianceUAV.GetAddressOf(), initialCounts);
 
-		context->CSSetUnorderedAccessViews(
-			0,
-			1,
-			uavs,
-			initialCounts
-		);
+		context->CSSetShader(m_SurfelDirectCS.GetShader(), nullptr, 0);
+		context->Dispatch((GlobalSurfelCount + 127) / 128, 1, 1);
 
-		context->CSSetShader(
-			m_SurfelLightingCS.GetShader(),
-			nullptr,
-			0
-		);
-
-		uint32_t groupCount = (GlobalSurfelCount + 127) / 128;
-
-		if (groupCount > 0)
-		{
-			context->Dispatch(groupCount, 1, 1);
-		}
-
-		// IMPORTANT: unbind ProbeAccum as UAV before normalize reads it as SRV.
-		ID3D11UnorderedAccessView* nullUAVs[1] = {};
-		UINT nullCounts[1] = { UINT(-1) };
+		// Unbind radiance UAV before reading it as an SRV.
 		context->CSSetUnorderedAccessViews(0, 1, nullUAVs, nullCounts);
+		context->CSSetShaderResources(0, 4, nullSRVs);
 
-		ID3D11ShaderResourceView* nullSRVs[1] = {};
-		context->CSSetShaderResources(0, 1, nullSRVs);
+		// ---------------- Pass 2: each probe gathers from its bricks ----------------
+		m_ConstantBufferGather.data.ProbeCount = probeCount;
+		m_ConstantBufferGather.data.InfluenceRadius = ProbeInfluenceRadius;
+		m_ConstantBufferGather.data.MaxSurfelArea = MaxSurfelArea;
+		m_ConstantBufferGather.data.Padding = 0.0f;
+		m_ConstantBufferGather.ApplyChanges();
 
+		context->CSSetConstantBuffers(0, 1, m_ConstantBufferGather.GetAddressOf());
+
+		ID3D11ShaderResourceView* gatherSRVs[] =
+		{
+			GlobalSurfelSRV.Get(),     // t0
+			SurfelRadianceSRV.Get(),   // t1
+			ProbeBrickRangeSRV.Get(),  // t2
+			ProbeBrickListSRV.Get(),   // t3
+			BrickSRV.Get()             // t4
+		};
+		context->CSSetShaderResources(0, 5, gatherSRVs);
+		context->CSSetUnorderedAccessViews(0, 1, ProbeUAV.GetAddressOf(), initialCounts);
+
+		context->CSSetShader(m_GatherProbesCS.GetShader(), nullptr, 0);
+		if (probeCount > 0)
+			context->Dispatch(probeCount, 1, 1); // one group per probe
+
+		context->CSSetUnorderedAccessViews(0, 1, nullUAVs, nullCounts);
+		context->CSSetShaderResources(0, 5, nullSRVs);
 		context->CSSetShader(nullptr, nullptr, 0);
 	}
+
 	void ProbeCubemapCreationPass::NormalizeAndAccumilate(Graphics* gfx)
 	{
-		ID3D11DeviceContext* context = gfx->GetDeviceContext();
-
-		m_ConstantBufferProbeAccum.data.InvRadianceScale =
-			1.0f / RadianceScale;
-
-		m_ConstantBufferProbeAccum.data.ProbeCount = probeCount;
-		m_ConstantBufferProbeAccum.ApplyChanges();
-
-		ID3D11Buffer* cbs[] =
-		{
-			m_ConstantBufferProbeAccum.Get()
-		};
-
-		context->CSSetConstantBuffers(0, 1, cbs);
-
-		// Read accumulated uint lighting.
-		ID3D11ShaderResourceView* srvs[] =
-		{
-			ProbeAccumSRV.Get()
-		};
-
-		context->CSSetShaderResources(0, 1, srvs);
-
-		// Write final float probe lighting.
-		ID3D11UnorderedAccessView* uavs[] =
-		{
-			ProbeUAV.Get()
-		};
-
-		UINT initialCounts[] = { UINT(-1) };
-
-		context->CSSetUnorderedAccessViews(0,1,uavs,initialCounts);
-
-		context->CSSetShader(m_AccumilateProbesCS.GetShader(), nullptr, 0);
-
-		context->Dispatch((probeCount + 63) / 64, 1, 1);
-
-		// Unbind.
-		ID3D11ShaderResourceView* nullSRVs[1] = {};
-		context->CSSetShaderResources(0, 1, nullSRVs);
-
-		ID3D11UnorderedAccessView* nullUAVs[1] = {};
-		UINT nullCounts[1] = { UINT(-1) };
-		context->CSSetUnorderedAccessViews(0, 1, nullUAVs, nullCounts);
-
-		context->CSSetShader(nullptr, nullptr, 0);
+		// No longer needed: GatherProbeBricks_c writes the probes' ambient cubes directly
+		// (no atomics / uint accumulation). Kept so existing call sites still compile.
 	}
 	void ProbeCubemapCreationPass::ImGuiPass()
 	{
-		
+		ImGui::Begin("Surfel GI");
+		ImGui::Text("Surfels: %u   Bricks: %u   Probe->brick links: %u", GlobalSurfelCount, BrickCount, ProbeBrickListCount);
+		ImGui::Text("Lights reaching surfel pass: %u point, %u spot", m_LastPointLightCount, m_LastSpotLightCount);
+		ImGui::DragFloat("Point/Spot GI scale", &LocalLightGIScale, 0.5f, 0.0f, 1000.0f);
+		ImGui::DragFloat("Probe influence radius", &ProbeInfluenceRadius, 0.5f, 1.0f, 200.0f);
+		ImGui::TextDisabled("(influence radius only affects brick lists after GenerateProbes)");
+		if (ImGui::Button("Read back surfel/probe values"))
+			DebugReadback(m_Device, m_Context);
+		if (!m_DebugText.empty())
+			ImGui::TextUnformatted(m_DebugText.c_str());
+		ImGui::End();
+	}
+
+	void ProbeCubemapCreationPass::DebugReadback(ID3D11Device* device, ID3D11DeviceContext* context)
+	{
+		if (!device || !context || !SurfelRadianceBuffer || !ProbeBuffer)
+		{
+			m_DebugText = "Nothing to read - press GenerateProbes first.";
+			return;
+		}
+
+		auto readBack = [&](ID3D11Buffer* src, std::vector<uint8_t>& out) -> bool
+			{
+				D3D11_BUFFER_DESC desc = {};
+				src->GetDesc(&desc);
+				desc.Usage = D3D11_USAGE_STAGING;
+				desc.BindFlags = 0;
+				desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+				desc.MiscFlags = 0;
+				desc.StructureByteStride = 0;
+
+				Microsoft::WRL::ComPtr<ID3D11Buffer> staging;
+				if (FAILED(device->CreateBuffer(&desc, nullptr, staging.GetAddressOf())))
+					return false;
+				context->CopyResource(staging.Get(), src);
+
+				D3D11_MAPPED_SUBRESOURCE mapped = {};
+				if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped)))
+					return false;
+				out.resize(desc.ByteWidth);
+				memcpy(out.data(), mapped.pData, desc.ByteWidth);
+				context->Unmap(staging.Get(), 0);
+				return true;
+			};
+
+		std::vector<uint8_t> surfelBytes, probeBytes;
+		if (!readBack(SurfelRadianceBuffer.Get(), surfelBytes) || !readBack(ProbeBuffer.Get(), probeBytes))
+		{
+			m_DebugText = "Readback failed.";
+			return;
+		}
+
+		const XMFLOAT4* rad = reinterpret_cast<const XMFLOAT4*>(surfelBytes.data());
+		const size_t surfelN = surfelBytes.size() / sizeof(XMFLOAT4);
+		uint32_t litSurfels = 0;
+		float maxSurfel = 0.0f;
+		double sumSurfel = 0.0;
+		for (size_t i = 0; i < surfelN; ++i)
+		{
+			float m = std::max({ rad[i].x, rad[i].y, rad[i].z });
+			if (m > 0.0f) ++litSurfels;
+			maxSurfel = std::max(maxSurfel, m);
+			sumSurfel += m;
+		}
+
+		const Probe* probes = reinterpret_cast<const Probe*>(probeBytes.data());
+		const size_t probeN = probeBytes.size() / sizeof(Probe);
+		uint32_t litProbes = 0;
+		float maxProbe = 0.0f;
+		for (size_t i = 0; i < probeN; ++i)
+		{
+			const XMFLOAT3* c[6] = { &probes[i].AmbientCube0, &probes[i].AmbientCube1, &probes[i].AmbientCube2,
+									 &probes[i].AmbientCube3, &probes[i].AmbientCube4, &probes[i].AmbientCube5 };
+			float m = 0.0f;
+			for (auto* v : c) m = std::max({ m, v->x, v->y, v->z });
+			if (m > 0.0f) ++litProbes;
+			maxProbe = std::max(maxProbe, m);
+		}
+
+		m_DebugText =
+			"Lit surfels: " + std::to_string(litSurfels) + " / " + std::to_string(surfelN) +
+			"\nMax surfel radiance: " + std::to_string(maxSurfel) +
+			"   Avg: " + std::to_string(surfelN ? sumSurfel / surfelN : 0.0) +
+			"\nLit probes: " + std::to_string(litProbes) + " / " + std::to_string(probeN) +
+			"\nMax probe ambient value: " + std::to_string(maxProbe);
 	}
 
 	std::vector<ID3D11ShaderResourceView*> ProbeCubemapCreationPass::GetSRVRenderTarget()

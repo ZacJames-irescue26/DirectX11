@@ -3,15 +3,30 @@ function OnCreate(entity)
 
 	Entity.AddPatrolAgent(entity, 10, Vec3.new(0.0,0.0,0.0),3.0)
 	Entity.AddHealth(entity, 100)
-    Animation.SetLooping(entity, true)
+        local mesh = entity:GetChildByName("Enemy Mesh")
+    if mesh == nil then
+        return
+    end
+    
+    Animation.SetLooping(mesh, true)
 
 end
 
 
 function OnUpdate(entity, dt)
 
-    local authoredWalkSpeed = 1.8
+    local health = Entity.GetHealth(entity)
+    if health ~= nil and health.health <= 0.0 then
+        entity:DestroyEntity()
+        return
+    end
+
     local mesh = entity:GetChildByName("Enemy Mesh")
+    if mesh == nil then
+        return
+    end
+
+    local authoredWalkSpeed = 1.8
     local velocity = Physics.GetLinearVelocity(entity)
 
     local horizontalSpeed = math.sqrt(
@@ -34,10 +49,4 @@ function OnUpdate(entity, dt)
         Animation.Play(mesh, "RunForward")
         Animation.SetSpeed(mesh, playbackSpeed)
     end
-
-	local health = Entity.GetHealth(entity)
-	if health.health <= 0.0 then
-		entity:DestroyEntity()
-	end
-
 end

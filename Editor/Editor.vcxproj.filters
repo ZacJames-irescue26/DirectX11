@@ -80,6 +80,12 @@
     <FxCompile Include="Shader\Compute\Probes\LightingSurfels_c.hlsl">
       <Filter>Shader\Compute\Probes</Filter>
     </FxCompile>
+    <FxCompile Include="Shader\Compute\Probes\SurfelDirectLighting_c.hlsl">
+      <Filter>Shader\Compute\Probes</Filter>
+    </FxCompile>
+    <FxCompile Include="Shader\Compute\Probes\GatherProbeBricks_c.hlsl">
+      <Filter>Shader\Compute\Probes</Filter>
+    </FxCompile>
     <FxCompile Include="Shader\Compute\RealtimeShadows_c.hlsl">
       <Filter>Shader\Compute</Filter>
     </FxCompile>
@@ -155,5 +161,9 @@
     <FxCompile Include="Shader\illumination\SurfelDebug_v.hlsl">
       <Filter>Shader\illumination</Filter>
     </FxCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shader\include\LightTypes.hlsli" />
+    <None Include="Shader\include\PBR.hlsli" />
   </ItemGroup>
 </Project>

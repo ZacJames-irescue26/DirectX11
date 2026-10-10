@@ -371,6 +371,61 @@ namespace Editor
 		default: return 0;
 		}
 	}
+	static void BeginPropertyGrid()
+	{
+		ImGui::Columns(2);
+		ImGui::SetColumnWidth(0, 150.0f);
+	}
+
+	static void EndPropertyGrid()
+	{
+		ImGui::Columns(1);
+	}
+
+	static void PropertyLabel(const char* label)
+	{
+		ImGui::TextUnformatted(label);
+		ImGui::NextColumn();
+		ImGui::SetNextItemWidth(-1.0f);
+	}
+
+	static void PropertyFloat(const char* label, float& value, float speed = 0.1f, float min = 0.0f, float max = 0.0f)
+	{
+		PropertyLabel(label);
+
+		std::string id = "##";
+		id += label;
+
+		if (min == 0.0f && max == 0.0f)
+			ImGui::DragFloat(id.c_str(), &value, speed);
+		else
+			ImGui::DragFloat(id.c_str(), &value, speed, min, max);
+
+		ImGui::NextColumn();
+	}
+
+	static void PropertyBool(const char* label, bool& value)
+	{
+		PropertyLabel(label);
+
+		std::string id = "##";
+		id += label;
+
+		ImGui::Checkbox(id.c_str(), &value);
+
+		ImGui::NextColumn();
+	}
+
+	static void PropertyVec3(const char* label, DirectX::XMFLOAT3& value)
+	{
+		PropertyLabel(label);
+
+		ImGui::PushID(label);
+		DrawVec3Control("", value);
+		ImGui::PopID();
+
+		ImGui::NextColumn();
+	}
 	void SceneHierarchyPanel::DrawComponents(Engine::Entity* entity)
 	{
 	ImGui::Begin("Components");
@@ -451,12 +506,21 @@ namespace Editor
 				{
 					component.m_filepath = std::string(pathBuffer);
 				}
+				char LightpathBuffer[512] = {};
+				strncpy_s(LightpathBuffer, sizeof(LightpathBuffer), component.m_LightMapTexturePath.c_str(), _TRUNCATE);
 
+				if (ImGui::InputText("Light Map File Path", LightpathBuffer, sizeof(LightpathBuffer)))
+				{
+					component.m_LightMapTexturePath = std::string(LightpathBuffer);
+				}
+				if (ImGui::Button("Reload LightMap"))
+				{
+					component.LoadLightmap(m_device, m_deviceContext);
+				}
 				if (ImGui::Button("Reload Mesh"))
 				{
 					std::filesystem::path fullPath =
 						Engine::Project::ResolveAssetPath(component.m_filepath);
-
 					component.Initialize(fullPath.string(), m_device, m_deviceContext, m_cb_vs_vertexshader);
 				}
 			});
@@ -549,35 +613,44 @@ namespace Editor
 		DrawComponent<Engine::DirectionalLightComponent>("DirectionalLight", entity, [](auto& component)
 			{
 				DrawVec3Control("Radiance", component.Radiance);
-				ImGui::DragFloat("Intensity", &component.Intensity, 0.1f);
-				ImGui::Checkbox("Cast Shadows", &component.CastShadows);
-				ImGui::Checkbox("Soft Shadows", &component.SoftShadows);
-				ImGui::DragFloat("Light Size", &component.LightSize, 0.1f);
-				ImGui::DragFloat("Shadow Amount", &component.ShadowAmount, 0.1f, 0.0f, 1.0f);
+				DrawVec3Control("Direction", component.Direction);
+				BeginPropertyGrid();
+				PropertyBool("Cast Shadows", component.CastShadows);
+				PropertyBool("Soft Shadows", component.SoftShadows);
+				PropertyFloat("Light Size", component.LightSize, 0.1f);
+				PropertyFloat("Shadow Amount", component.ShadowAmount, 0.1f, 0.0f, 1.0f);
+				EndPropertyGrid();
 			});
 
 		DrawComponent<Engine::PointLightComponent>("PointLight", entity, [](auto& component)
 			{
 				DrawVec3Control("Radiance", component.Radiance);
-				ImGui::DragFloat("Intensity", &component.Intensity, 0.1f);
-				ImGui::DragFloat("Min Radius", &component.MinRadius, 0.1f);
-				ImGui::DragFloat("Radius", &component.Radius, 0.1f);
-				ImGui::DragFloat("Falloff", &component.Falloff, 0.1f);
-				ImGui::DragFloat("Light Size", &component.LightSize, 0.1f);
-				ImGui::Checkbox("Cast Shadows", &component.CastsShadows);
-				ImGui::Checkbox("Soft Shadows", &component.SoftShadows);
+				BeginPropertyGrid();
+
+				PropertyFloat("Min Radius", component.MinRadius, 0.1f);
+				PropertyFloat("Radius", component.Radius, 0.1f);
+				PropertyFloat("Falloff", component.Falloff, 0.1f);
+				PropertyFloat("Light Size", component.LightSize, 0.1f);
+				PropertyBool("Cast Shadows", component.CastsShadows);
+				PropertyBool("Soft Shadows", component.SoftShadows);
+
+				EndPropertyGrid();
 			});
 
 		DrawComponent<Engine::SpotLightComponent>("SpotLight", entity, [](auto& component)
 			{
 				DrawVec3Control("Radiance", component.Radiance);
-				ImGui::DragFloat("Intensity", &component.Intensity, 0.1f);
-				ImGui::DragFloat("Range", &component.Range, 0.1f);
-				ImGui::DragFloat("Angle", &component.Angle, 0.1f);
-				ImGui::DragFloat("Angle Attenuation", &component.AngleAttenuation, 0.1f);
-				ImGui::DragFloat("Falloff", &component.Falloff, 0.1f);
-				ImGui::Checkbox("Cast Shadows", &component.CastsShadows);
-				ImGui::Checkbox("Soft Shadows", &component.SoftShadows);
+				DrawVec3Control("Direction", component.Direction);
+				BeginPropertyGrid();
+
+				PropertyFloat("Range", component.Radius, 0.1f);
+				PropertyFloat("Inner Angle", component.InnerCutoff, 0.1f);
+				PropertyFloat("Outer Angle", component.OuterCutoff, 0.1f);
+				PropertyFloat("Falloff", component.Falloff, 0.1f);
+				PropertyBool("Cast Shadows", component.CastsShadows);
+				PropertyBool("Soft Shadows", component.SoftShadows);
+
+				EndPropertyGrid();
 			});
 		DrawComponent<Engine::PhysicsComponent>("PhysicsComponent", entity, [](auto& component)
 			{

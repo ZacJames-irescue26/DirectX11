@@ -6,6 +6,7 @@ struct PSInput
 	float3 PositionWS: WORLD_POSITION; 
     float3 Tangent : TANGENT;
     float3 BiTangent : BITANGENT;
+    float2 LightTexCoord : LIGHTTEXCOORD;
 };  
 
 struct PSOutput 
@@ -63,12 +64,12 @@ PSOutput main( PSInput input)
     float3x3 TBN = float3x3(T, B, N);
     float3 normalWS = normalize(mul(normalTS, TBN));
 
-    float3 roughness = RoughnessTexture.Sample(objSamplerState, input.TexCoord).rgb; 
+    float roughness = RoughnessTexture.Sample(objSamplerState, input.TexCoord).g; 
     float metalness = 0.0f; 
 	// Output our G-Buffer values  
     output.Normal = float4(normalWS, 1.0f);
 	output.DiffuseAlbedo = float4( diffuseAlbedo, 1.0f);  
-    output.Roughness = float4(roughness,1.0);
+    output.Roughness = float4(roughness, input.LightTexCoord.x, input.LightTexCoord.y,1.0);
     output.Position = float4(input.PositionWS, 1.0f);
 
 	return output;

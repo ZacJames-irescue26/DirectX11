@@ -50,6 +50,10 @@ Texture::Texture(ID3D11Device* device, ID3D11DeviceContext* deviceContext, const
 	{
 		texture_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 	}
+	else if (type == aiTextureType_LIGHTMAP)
+	{
+		texture_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+	}
 		texture_desc.SampleDesc.Count = 1;
 		texture_desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
 		texture_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
@@ -63,7 +67,7 @@ Texture::Texture(ID3D11Device* device, ID3D11DeviceContext* deviceContext, const
 		if (FAILED(hr))
 		{
 			ErrorLogger::Log(hr, L"Failed to create texture 2d\n");
-
+			return;
 		}
 	
 

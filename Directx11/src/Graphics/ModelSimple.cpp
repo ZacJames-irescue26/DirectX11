@@ -120,6 +120,11 @@ void Model::ProcessMesh(aiMesh* mesh, const aiScene* scene, const XMMATRIX& tran
 			vertex.texCoord.y = mesh->mTextureCoords[0][i].y;
 
 		}
+		if (mesh->mTextureCoords[1])
+		{
+			aiVector3D uv = mesh->mTextureCoords[1][i];
+			vertex.LightMapTexCoords = { uv.x, uv.y };
+		}
 		else
 			vertex.texCoord = {0.0,0.0};
 		if (mesh->HasNormals())

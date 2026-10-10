@@ -605,7 +605,6 @@ namespace Engine
 			if (auto* dirlight = ent->GetComponent<DirectionalLightComponent>())
 			{
 				components["DirectionalLightComponent"] = {
-					{ "Intensity", dirlight->Intensity },
 					{ "LightSize", dirlight->LightSize },
 					{ "Radiance", {
 						dirlight->Radiance.x,
@@ -623,7 +622,6 @@ namespace Engine
 					{ "CastsShadows", pointLight->CastsShadows },
 					{ "SoftShadows", pointLight->SoftShadows },
 					{ "Falloff", pointLight->Falloff },
-					{ "Intensity", pointLight->Intensity },
 					{ "LightSize", pointLight->LightSize },
 					{ "MinRadius", pointLight->MinRadius },
 					{ "Radiance", {
@@ -643,10 +641,9 @@ namespace Engine
 						spotLight->Radiance.y,
 						spotLight->Radiance.z
 					}},
-					{ "Intensity", spotLight->Intensity },
-					{ "Range", spotLight->Range },
-					{ "Angle", spotLight->Angle },
-					{ "AngleAttenuation", spotLight->AngleAttenuation },
+					{ "InnerCutoff", spotLight->InnerCutoff },
+					{ "OuterCutoff", spotLight->OuterCutoff },
+					{ "Radius", spotLight->Radius },
 					{ "CastsShadows", spotLight->CastsShadows },
 					{ "SoftShadows", spotLight->SoftShadows },
 					{ "Falloff", spotLight->Falloff }
@@ -919,9 +916,6 @@ namespace Engine
 
 				auto light = std::make_unique<DirectionalLightComponent>();
 
-				light->Intensity =
-					lightJson.value("Intensity", 1.0f);
-
 				light->LightSize =
 					lightJson.value("LightSize", 0.5f);
 
@@ -961,9 +955,6 @@ namespace Engine
 				light->Falloff =
 					lightJson.value("Falloff", 1.0f);
 
-				light->Intensity =
-					lightJson.value("Intensity", 1.0f);
-
 				light->LightSize =
 					lightJson.value("LightSize", 0.5f);
 
@@ -991,17 +982,14 @@ namespace Engine
 
 				auto light = std::make_unique<SpotLightComponent>();
 
-				light->Intensity =
-					lightJson.value("Intensity", 1.0f);
+				light->InnerCutoff =
+					lightJson.value("InnerCutoff", 10.0f);
 
-				light->Range =
-					lightJson.value("Range", 10.0f);
+				light->OuterCutoff =
+					lightJson.value("OuterCutoff", 60.0f);
 
-				light->Angle =
-					lightJson.value("Angle", 60.0f);
-
-				light->AngleAttenuation =
-					lightJson.value("AngleAttenuation", 5.0f);
+				light->Radius =
+					lightJson.value("Radius", 5.0f);
 
 				light->CastsShadows =
 					lightJson.value("CastsShadows", false);

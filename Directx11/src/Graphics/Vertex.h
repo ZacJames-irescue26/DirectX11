@@ -11,6 +11,7 @@ struct Vertex
 
 	XMFLOAT3 pos;
 	XMFLOAT2 texCoord;
+	XMFLOAT2 LightMapTexCoords;
 	XMFLOAT3 normal;
 	XMFLOAT3 Tangent;
 	XMFLOAT3 BiTangent;
