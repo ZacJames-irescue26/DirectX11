@@ -16,11 +16,11 @@ public:
 	Mesh(const Mesh& mesh);
 	void Draw();
 	const XMMATRIX& GetTransformMatrix();
-	std::vector<Vertex> vertices;
-	std::vector<DWORD> indices;
-	std::vector<Texture> textures;
+	std::vector<Vertex> vertices = {};
+	std::vector<DWORD> indices = {};
+	std::vector<Texture> textures = {};
 private:
-	VertexBuffer<Vertex> vertexbuffer;
+	VertexBuffer<Vertex> vertexbuffer = {};
 	IndexBuffer indexbuffer;
 	ID3D11DeviceContext* deviceContext;
 	XMMATRIX transformMatrix;

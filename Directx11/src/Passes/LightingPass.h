@@ -32,6 +32,21 @@ namespace Engine
 		// Collects point/spot lights from the scene and uploads them. Call before
 		// anything that reads them this frame (surfel GI); Draw calls it if you don't.
 		void UploadPunctualLights(Scene& scene, ID3D11DeviceContext* context);
+
+		// Ray-traced sun shadow mask (1 = lit). nullptr = use the shadow map instead.
+		// DDGI probe GI. Pass nullptrs to turn it off (falls back to the old probe GI).
+		void SetDDGI(ID3D11ShaderResourceView* irradiance, ID3D11ShaderResourceView* distance, ID3D11Buffer* volumeCB)
+		{
+			m_DDGIIrradiance = irradiance;
+			m_DDGIDistance = distance;
+			m_DDGIVolumeCB = volumeCB;
+		}
+
+		void SetRayTracedShadows(ID3D11ShaderResourceView* mask, uint32_t downscale)
+		{
+			m_RTShadowMask = mask;
+			m_RTShadowDownscale = downscale;
+		}
 		ID3D11ShaderResourceView* GetPointLightSRV() const { return PointLightSRV.Get(); }
 		ID3D11ShaderResourceView* GetSpotLightSRV() const { return SpotLightSRV.Get(); }
 		uint32_t GetPointLightCount() const { return m_PointLightCount; }
@@ -87,6 +102,11 @@ namespace Engine
 		uint32_t m_PointLightCount = 0;
 		uint32_t m_SpotLightCount = 0;
 		bool m_LightsUploadedThisFrame = false;
+		ID3D11ShaderResourceView* m_RTShadowMask = nullptr;
+		ID3D11ShaderResourceView* m_DDGIIrradiance = nullptr;
+		ID3D11ShaderResourceView* m_DDGIDistance = nullptr;
+		ID3D11Buffer* m_DDGIVolumeCB = nullptr;
+		uint32_t m_RTShadowDownscale = 1;
 
 
 	};

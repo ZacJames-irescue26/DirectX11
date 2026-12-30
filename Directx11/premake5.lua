@@ -25,6 +25,7 @@ project "DirectX11"
 		"src/Graphics/Raytracing",
 		"%{wks.location}/Dependances/Sol2",
 		
+		
 	}
 	IncludeDependencies()
 

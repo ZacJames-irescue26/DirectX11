@@ -154,6 +154,10 @@ Texture::Texture(ID3D11Device* device, aiTexture* intexture, size_t size, aiText
 
 	COM_ERROR_IF_FAILED(hr, "Failed to create Texture from memory.");
 	}
+	assert(false && "Not done");
+
+
+
 	texture = tex;
 }
 

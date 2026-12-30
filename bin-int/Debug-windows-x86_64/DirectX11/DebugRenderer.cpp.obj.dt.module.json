@@ -3,7 +3,7 @@
     "revision": 0,
     "rules": [
         {
-            "primary-output": "..\\bin-int\\Debug-windows-x86_64\\DirectX11\\DebugRenderer.obj",
+            "primary-output": "..\\bin-int\\Debug-windows-x86_64\\DirectX11\\DebugRenderer.cpp.obj.dt.obj",
             "outputs": [
                 "..\\bin-int\\Debug-windows-x86_64\\DirectX11\\DebugRenderer.cpp.obj.dt.module.json",
                 "..\\bin-int\\Debug-windows-x86_64\\DirectX11\\DebugRenderer.cpp.obj.dt.d.json",

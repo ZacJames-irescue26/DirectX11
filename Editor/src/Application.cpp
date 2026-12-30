@@ -24,8 +24,10 @@ void Application::Initialize(HINSTANCE hInstance, std::string window_title, std:
 
 void Application::OnCreate()
 {
-	InitializeShaders();
 
+    Engine::JobSystem::Initialize();
+	Engine::JobSystem::Dispatch(1,1,[this](JobDispatchArgs args){InitializeShaders();});
+	Engine::JobSystem::Wait();
 	////Initialize Constant Buffer(s)
 	//HRESULT hr = this->constantBuffer.Initialize(gfx.GetDevice(), gfx.GetDeviceContext());
 	//COM_ERROR_IF_FAILED(hr, "Failed to initialize constant buffer.");
@@ -42,21 +44,31 @@ void Application::OnCreate()
 	auto newDebugRenderer = std::make_unique<Engine::DebugRenderer>();
 	m_DebugRenderer = std::move(newDebugRenderer);
 
-	m_DebugRenderer->Initialize(gfx.GetDevice(), gfx.GetDeviceContext());
-	Engine::DebugRenderer::Set(m_DebugRenderer.get());
-	m_BRDFPass.Initialize(gfx.device.Get());
-	m_HDRIPass.Initialize(gfx.GetDevice(), gfx.GetDeviceContext());
-	m_GBuffer.Initialize(gfx.GetDevice());
-	m_IrradianceConvolution.Initialize(gfx.GetDevice(), gfx.GetDeviceContext());
-	m_LightingPass.Initialize(gfx.GetDevice(), gfx.GetDeviceContext());
-	m_Prefiltering.Initialize(gfx.GetDevice(), gfx.GetDeviceContext());
-	m_ShadowPass.Initialize(gfx.GetDevice(), gfx.GetDeviceContext());
+	Engine::JobSystem::Dispatch(1, 1, [this](JobDispatchArgs args) {m_DebugRenderer->Initialize(gfx.GetDevice(), gfx.GetDeviceContext()); Engine::DebugRenderer::Set(m_DebugRenderer.get()); });
+	
+	Engine::JobSystem::Dispatch(1, 1, [this](JobDispatchArgs args) {m_BRDFPass.Initialize(gfx.device.Get()); });
+	Engine::JobSystem::Dispatch(1, 1, [this](JobDispatchArgs args) {m_HDRIPass.Initialize(gfx.GetDevice(), gfx.GetDeviceContext()); });
+	Engine::JobSystem::Dispatch(1, 1, [this](JobDispatchArgs args) {m_GBuffer.Initialize(gfx.GetDevice()); });
+	Engine::JobSystem::Dispatch(1, 1, [this](JobDispatchArgs args) {m_IrradianceConvolution.Initialize(gfx.GetDevice(), gfx.GetDeviceContext()); });
+	Engine::JobSystem::Dispatch(1, 1, [this](JobDispatchArgs args) {m_LightingPass.Initialize(gfx.GetDevice(), gfx.GetDeviceContext()); });
+	Engine::JobSystem::Dispatch(1, 1, [this](JobDispatchArgs args) {m_Prefiltering.Initialize(gfx.GetDevice(), gfx.GetDeviceContext()); });
+	Engine::JobSystem::Dispatch(1, 1, [this](JobDispatchArgs args) {m_ShadowPass.Initialize(gfx.GetDevice(), gfx.GetDeviceContext()); });
+	Engine::JobSystem::Dispatch(1, 1, [this](JobDispatchArgs args) {
+	    if (!m_RTShadowPass.Initialize(gfx.GetDevice(), gfx.GetDeviceContext()))
+		     ErrorLogger::Log("Failed to initialize ray traced shadow pass (is RayTracedShadows_c.cso built?)");});
 
-	std::filesystem::path fullPath =
+	Engine::JobSystem::Dispatch(1, 1, [this](JobDispatchArgs args) {
+	    if (!m_DDGI.Initialize(gfx.GetDevice(), gfx.GetDeviceContext()))
+		    ErrorLogger::Log("Failed to initialize DDGI pass (are DDGITrace_c.cso / DDGIBlend_c.cso built?)");});
+
+	Engine::JobSystem::Wait();
+
+	Engine::JobSystem::Dispatch(1, 1, [this](JobDispatchArgs args) {	
+	    std::filesystem::path fullPath =
 		Engine::Project::ResolveAssetPath("Scene/TestScene1.DOE");
-	m_Scene->LoadScene(fullPath.string());
+		m_Scene->LoadScene(fullPath.string()); 
+	    m_Scene->InitializeRuntimeResources(gfx.GetDevice(), gfx.GetDeviceContext(), AnimatedConstantBuffer, floorConstantBuffer);
 
-	m_Scene->InitializeRuntimeResources(gfx.GetDevice(), gfx.GetDeviceContext(), AnimatedConstantBuffer, floorConstantBuffer);
 	ProbeVolumeDesc sponzaProbes = {};
 
 	AABB SceneAABB = m_Scene->GetSceneAABB();
@@ -73,14 +85,15 @@ void Application::OnCreate()
 	sponzaProbes.Min.y += sponzaProbes.Spacing * 0.5f;
 	sponzaProbes.Min.z += sponzaProbes.Spacing * 0.5f;
 
-	m_Probes = CreateProbeGrid(sponzaProbes);
+	//m_Probes = CreateProbeGrid(sponzaProbes);
 	{
-		uint32_t cx, cy, cz;
-		GetProbeGridCounts(sponzaProbes, cx, cy, cz);
-		m_LightingPass.SetProbeGrid(sponzaProbes.Min, sponzaProbes.Spacing, cx, cy, cz);
+	//	uint32_t cx, cy, cz;
+	//	GetProbeGridCounts(sponzaProbes, cx, cy, cz);
+	//	m_LightingPass.SetProbeGrid(sponzaProbes.Min, sponzaProbes.Spacing, cx, cy, cz);
 	}
 	
-	m_ProbeCubemap.Initialize(gfx.GetDevice(), gfx.GetDeviceContext(), 64, m_Probes);
+		});
+	//m_ProbeCubemap.Initialize(gfx.GetDevice(), gfx.GetDeviceContext(), 64, m_Probes);
 	
 	
 	m_SceneHierarchyPanel = std::make_unique<Editor::SceneHierarchyPanel>(m_Scene.get(), gfx.device.Get(), gfx.deviceContext.Get(), &floorConstantBuffer, &AnimatedConstantBuffer);
@@ -175,62 +188,6 @@ void Application::BindGBufferPass()
 UINT offset = 0;
 void Application::RenderToRaytraceToSRV()
 {
-	//float bgcolor[] = { 0.0f, 0.0f, 0.0f, 1.0f };
-
-	//gfx.GetDeviceContext()->OMSetRenderTargets(1, gfx.renderTargetView.GetAddressOf(), nullptr);
-
-	//gfx.GetDeviceContext()->RSSetViewports(1, &viewport);
-	//gfx.SetRasterizerState();
-	//gfx.SetBlendState();
-	//gfx.GetDeviceContext()->OMSetDepthStencilState(gfx.depthStencilStateDisabled.Get(), 0);
-	//gfx.SetSamplers();
-	//gfx.GetDeviceContext()->PSSetSamplers(1, 1, gfx.HDRIsamplerState.GetAddressOf());
-	//gfx.GetDeviceContext()->PSSetSamplers(2, 1, gfx.shadowSampler.GetAddressOf());
-	//gfx.SetInputLayout(this->m_DeferredvertexShader.GetInputLayout());
-
-	//gfx.GetDeviceContext()->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	//gfx.GetDeviceContext()->VSSetShader(m_DeferredvertexShader.GetShader(), NULL, 0);
-	//gfx.GetDeviceContext()->PSSetShader(m_DeferredpixelShader.GetShader(), NULL, 0);
-
-	//std::vector< ID3D11ShaderResourceView*> shaderresources = {
-	//	gfx.NormalSRV.Get(),
-	//	gfx.DiffuseSRV.Get(),
-	//	gfx.SpecularSRV.Get(),
-	//	gfx.positionSRV.Get(),
-	//	gfx.IrradianceMapSRV.Get(),
-	//	gfx.HDRIFramebufferSRV.Get(),
-	//	gfx.PrefilteringSRV.Get(),
-	//	gfx.BRDFSRV.Get(),
-	//	gfx.DirectionalshadowSRVs.Get(),
-	//};
-
-	//gfx.GetDeviceContext()->PSSetShaderResources(0, shaderresources.size(), shaderresources.data());
-
-	//m_lightparams.data.LightSpaceMatrices = lightMatrices;
-	//m_lightparams.data.farPlane = 1000;
-	//m_lightparams.ApplyChanges();
-
-	//gfx.SetPSConstantBuffers(0, 1, m_lightparams.GetAddressOf());
-	//CameraInfoConstantBuffer.data.CameraPosition = PlayerCamera.GetPositionFloat3();
-	//CameraInfoConstantBuffer.data.InvProj = XMMatrixTranspose(XMMatrixInverse(nullptr, camera.GetProjectionMatrix()));
-	//CameraInfoConstantBuffer.data.InvView = XMMatrixTranspose(XMMatrixInverse(nullptr, camera.GetViewMatrix()));
-	//CameraInfoConstantBuffer.data.View = XMMatrixTranspose(camera.GetViewMatrix());
-	//CameraInfoConstantBuffer.ApplyChanges();
-	//gfx.SetPSConstantBuffers(1, 1, CameraInfoConstantBuffer.GetAddressOf());
-	//gfx.SetInputLayout(this->m_DeferredvertexShader.GetInputLayout());
-	//gfx.SetPSConstantBuffers(2, 1, m_CastLight.GetAddressOf());
-	//m_CastLight.ApplyChanges();
-
-
-	//gfx.GetDeviceContext()->IASetVertexBuffers(0, 1, this->m_FullScreenVertex.GetAddressOf(), this->m_FullScreenVertex.StridePtr(), &offset);
-	//gfx.GetDeviceContext()->IASetIndexBuffer(m_FullScreenIndex.Get(), DXGI_FORMAT_R32_UINT, 0);
-
-	//gfx.GetDeviceContext()->DrawIndexed(6, 0, 0);
-
-	//ID3D11ShaderResourceView* nullSRVs[4] = { nullptr, nullptr, nullptr, nullptr };
-	//gfx.GetDeviceContext()->PSSetShaderResources(0, 4, nullSRVs);
-	//ID3D11SamplerState* nullSampler[1] = { nullptr };
-	//gfx.GetDeviceContext()->PSSetSamplers(0, 1, nullSampler);
 
 }
 void Application::BindLightingPass()
@@ -239,340 +196,6 @@ void Application::BindLightingPass()
 
 }
 
-/*float bgcolor[] = { 0.0f, 0.0f, 0.0f, 1.0f };
-	gfx.ClearView(bgcolor);
-	gfx.ClearDepthStencil(gfx.depthStencilView.Get());
-	gfx.SetInputLayout(m_vertexShader.GetInputLayout());
-	gfx.SetTopology(D3D11_PRIMITIVE_TOPOLOGY::D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-	gfx.SetRasterizerState();
-	gfx.SetDepthStencilState();
-	gfx.SetBlendState();
-	gfx.SetSamplers();
-	gfx.SetVSShader(m_vertexShader.GetShader());
-	gfx.SetPSShader(m_pixelShader.GetShader());
-	gfx.SetPSConstantBuffers(0,1, lightConstantBuffer.GetAddressOf());
-	gfx.SetPSConstantBuffers(1, 1, CameraInfoConstantBuffer.GetAddressOf());
-	this->lightConstantBuffer.data.dynamicLightColor = light.lightColor;
-	this->lightConstantBuffer.data.dynamicLightStrength = 1000.0f;
-	this->lightConstantBuffer.data.dynamicLightPosition = XMFLOAT3(0.0,1.5,0.0);
-	this->lightConstantBuffer.ApplyChanges();
-
-	RVec3 pos = gfx.physicsController.GetPosition(gameObject.GetID());
-	gameObject.SetPosition(pos.GetX(), pos.GetY(), pos.GetZ());
-	if (playercam)
-	{
-		{
-			this->gameObject.Draw(PlayerCamera.GetViewMatrix() * PlayerCamera.GetProjectionMatrix());
-			floor.Draw(PlayerCamera.GetViewMatrix() * PlayerCamera.GetProjectionMatrix());
-		}
-	}
-	else
-	{
-		{
-			this->gameObject.Draw(gfx.camera.GetViewMatrix() * gfx.camera.GetProjectionMatrix());
-			floor.Draw(gfx.camera.GetViewMatrix() * gfx.camera.GetProjectionMatrix());
-		}
-
-	}*/
-//void Application::DrawHDRI()
-//{
-//
-//
-//}
-//
-//void Application::IrradianceConvolution()
-//{
-//
-//	
-//}
-//void Application::Prefiltering()
-//{
-//
-//	
-//}
-//void Application::BRDF()
-//{
-//
-//
-//
-//
-//}
-//void Application::BackgroundCubeMap()
-//{
-//	float bgcolor[] = { 0.0f, 0.0f, 0.0f, 1.0f };
-//
-//	gfx.GetDeviceContext()->OMSetRenderTargets(1, gfx.renderTargetView.GetAddressOf(),nullptr);
-//	gfx.GetDeviceContext()->ClearRenderTargetView(gfx.renderTargetView.Get(), bgcolor);
-//
-//	gfx.GetDeviceContext()->RSSetViewports(1, &viewport);
-//	gfx.SetRasterizerState();
-//	gfx.SetBlendState();
-//	gfx.GetDeviceContext()->OMSetDepthStencilState(gfx.depthStencilSkyboxState.Get(), 0);
-//	gfx.GetDeviceContext()->PSSetSamplers(0, 1, gfx.HDRIsamplerState.GetAddressOf());
-//
-//	gfx.GetDeviceContext()->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-//	gfx.GetDeviceContext()->VSSetShader(m_BackgroundCubemap_VS.GetShader(), NULL, 0);
-//	gfx.GetDeviceContext()->PSSetShader(m_BackgroundCubemap_PS.GetShader(), NULL, 0);
-//
-//
-//	gfx.deviceContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
-//
-//	gfx.GetDeviceContext()->PSSetShaderResources(0, 1, gfx.HDRIFramebufferSRV.GetAddressOf());
-//	
-//	gfx.SetVSConstantBuffers(0,1,HDRIViewProj.GetAddressOf());
-//
-//	HDRIViewProj.data.Projection = gfx.camera.GetProjectionMatrix();
-//	XMMATRIX view = gfx.camera.GetViewMatrix();
-//	view.r[3] = XMVectorSet(0, 0, 0, 1); // zero translation
-//	HDRIViewProj.data.View = XMMatrixTranspose(view);
-//	HDRIViewProj.ApplyChanges();
-//
-//
-//	gfx.SetInputLayout(this->m_BackgroundCubemap_VS.GetInputLayout());
-//
-//	gfx.GetDeviceContext()->IASetVertexBuffers(0, 1, this->m_HdriVertex.GetAddressOf(), this->m_HdriVertex.StridePtr(), &offset);
-//	gfx.GetDeviceContext()->IASetIndexBuffer(m_HdriIndex.Get(), DXGI_FORMAT_R32_UINT, 0);
-//
-//	gfx.GetDeviceContext()->DrawIndexed(36, 0, 0);
-//}
-//
-//void Application::ShadowDepthPass()
-//{
-//	
-//}
-//void Application::DrawDebugCascade()
-//{
-//	DWORD cascadeindices[] = {
-//		0, 2, 3,
-//		0, 3, 1,
-//		4, 6, 2,
-//		4, 2, 0,
-//		5, 7, 6,
-//		5, 6, 4,
-//		1, 3, 7,
-//		1, 7, 5,
-//		6, 7, 3,
-//		6, 3, 2,
-//		1, 5, 4,
-//		0, 1, 4
-//	};
-//	m_DebugCascade.resize(8);
-//	for (int i = 0; i < gfx.NUM_CASCADES; i++)
-//	{
-//		const auto corners = gfx.getFrustumCornersWorldSpace(gfx.m_CascadeLightVP[i]);
-//		std::vector<CubeWPos> vec3s;
-//		vec3s.resize(corners.size());
-//		for (int i = 0; i < corners.size(); i++)
-//		{
-//			XMFLOAT3 pos;
-//			XMStoreFloat3(&pos, corners[i]);
-//			vec3s[i].pos = pos;
-//		}
-//
-//		m_DebugCascade[i].Initialize(gfx.device.Get(), vec3s.data(), vec3s.size());
-//
-//	}
-//	m_CascadeIndex.Initialize(gfx.device.Get(), cascadeindices, 36);
-//	float blendFactor[4] = { 0, 0, 0, 0 }; // usually ignored unless BlendFactor used
-//	UINT sampleMask = 0xffffffff;
-//	float bgcolor[] = { 0.0f, 0.0f, 0.0f, 1.0f };
-//	gfx.SetInputLayout(m_DebugCascade_VS.GetInputLayout());
-//	gfx.SetTopology(D3D11_PRIMITIVE_TOPOLOGY::D3D10_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-//	gfx.SetDepthStencilState();
-//	gfx.GetDeviceContext()->OMSetBlendState(gfx.transparentBlendState.Get(),blendFactor, sampleMask);
-//	gfx.SetSamplers();
-//	gfx.SetVSShader(m_DebugCascade_VS.GetShader());
-//	gfx.SetPSShader(m_DebugCascade_PS.GetShader());
-//
-//	gfx.GetDeviceContext()->VSSetConstantBuffers(0, 1, m_ViewProj.GetAddressOf());
-//
-//	m_ViewProj.data.View = XMMatrixTranspose(gfx.camera.GetViewMatrix());
-//	m_ViewProj.data.Projection = XMMatrixTranspose(gfx.camera.GetProjectionMatrix());
-//	m_ViewProj.ApplyChanges();
-//	gfx.GetDeviceContext()->PSSetConstantBuffers(0,1, m_DebugColors.GetAddressOf());
-//	gfx.deviceContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
-//
-//
-//	for (int i = 0; i < gfx.NUM_CASCADES; i++)
-//	{
-//		m_DebugColors.data.index = i;
-//		m_DebugColors.ApplyChanges();
-//		gfx.GetDeviceContext()->IASetVertexBuffers(0, 1, this->m_DebugCascade[i].GetAddressOf(), this->m_DebugCascade[i].StridePtr(), &offset);
-//		gfx.GetDeviceContext()->IASetIndexBuffer(m_CascadeIndex.Get(), DXGI_FORMAT_R32_UINT, 0);
-//
-//		gfx.GetDeviceContext()->DrawIndexed(36, 0, 0);
-//	}
-//
-//}
-//void Application::DrawShadowMaps()
-//{
-//	float bgcolor[] = { 0.0f, 0.0f, 0.0f, 1.0f };
-//	float clearColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-//
-//	gfx.GetDeviceContext()->OMSetRenderTargets(1, gfx.renderTargetView.GetAddressOf(), nullptr);
-//	gfx.GetDeviceContext()->ClearRenderTargetView(gfx.renderTargetView.Get(), clearColor);
-//
-//	gfx.GetDeviceContext()->RSSetViewports(1, &viewport);
-//	gfx.SetRasterizerState();
-//	gfx.SetBlendState();
-//	gfx.GetDeviceContext()->OMSetDepthStencilState(gfx.depthStencilStateDisabled.Get(), 0);
-//	gfx.SetSamplers();
-//	gfx.SetInputLayout(this->m_DeferredvertexShader.GetInputLayout());
-//
-//	gfx.GetDeviceContext()->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-//	gfx.GetDeviceContext()->VSSetShader(m_DeferredvertexShader.GetShader(), NULL, 0);
-//	gfx.GetDeviceContext()->PSSetShader(m_DebugDrawShadowMap_PS.GetShader(), NULL, 0);
-//
-//
-//	gfx.GetDeviceContext()->PSSetShaderResources(0, 1,gfx.DirectionalshadowSRVs.GetAddressOf());
-//
-//	gfx.GetDeviceContext()->IASetVertexBuffers(0, 1, this->m_FullScreenVertex.GetAddressOf(), this->m_FullScreenVertex.StridePtr(), &offset);
-//	gfx.GetDeviceContext()->IASetIndexBuffer(m_FullScreenIndex.Get(), DXGI_FORMAT_R32_UINT, 0);
-//
-//	gfx.GetDeviceContext()->DrawIndexed(6, 0, 0);
-//}
-//void Application::DirectionalShadowMap()
-//{
-//
-//	
-//
-//	
-//}
-//void Application::DrawSurfels()
-//{
-//	float clearColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-//	gfx.deviceContext->CopyResource(m_VertexBuffer.Get(), m_SurfelsBuffer.Get());
-//	gfx.GetDeviceContext()->OMSetRenderTargets(1, gfx.renderTargetView.GetAddressOf(), nullptr);
-//	gfx.GetDeviceContext()->OMSetDepthStencilState(gfx.depthStencilStateDisabled.Get(), 0);
-//	gfx.GetDeviceContext()->RSSetViewports(1, &viewport);
-//	gfx.SetBlendState();
-//	gfx.SetDepthStencilState();
-//	gfx.SetInputLayout(m_SurfelDebug_VS.GetInputLayout());
-//	gfx.SetRasterizerState();
-//	gfx.SetTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
-//	gfx.GetDeviceContext()->VSSetConstantBuffers(0, 1, m_ViewProj.GetAddressOf());
-//	gfx.GetDeviceContext()->GSSetConstantBuffers(0, 1, m_ViewProj.GetAddressOf());
-//	gfx.deviceContext->VSSetShader(m_SurfelDebug_VS.GetShader(), nullptr, 0);
-//	m_ViewProj.data.Projection = XMMatrixTranspose(gfx.camera.GetProjectionMatrix());
-//	m_ViewProj.data.View = XMMatrixTranspose(gfx.camera.GetViewMatrix());
-//	m_ViewProj.ApplyChanges();
-//	const UINT stride = sizeof(SurfelVB);
-//	gfx.deviceContext->IASetVertexBuffers(0,1, m_VertexBuffer.GetAddressOf(), &stride, &offset);
-//	gfx.SetPSShader(m_SurfelDebug_PS.GetShader());
-//	//gfx.GetDeviceContext()->GSSetShader(m_SureflDebug_GS.GetShader(), nullptr, 0);
-//
-//	gfx.GetDeviceContext()->Draw(10000, 0);
-//	gfx.GetDeviceContext()->GSSetShader(nullptr, nullptr, 0);
-//
-//}
-//void Application::SpawnSurfels()
-//{ 
-//	gfx.deviceContext->CSSetShader(m_GenerateSurfel_CS.GetShader(), nullptr, 0);
-//	UINT clearValue[4] = { 0, 0, 0, 0 };
-//	//gfx.deviceContext->ClearUnorderedAccessViewUint(m_TileCoverageUAV.Get(), clearValue);
-//	//GBuffer
-//	gfx.deviceContext->CSSetShaderResources(0, 1, gfx.positionSRV.GetAddressOf());
-//	gfx.deviceContext->CSSetShaderResources(1, 1, gfx.NormalSRV.GetAddressOf());
-//	gfx.deviceContext->CSSetShaderResources(2, 1, gfx.DiffuseSRV.GetAddressOf());
-//	gfx.deviceContext->CSSetShaderResources(3, 1, gfx.DepthBuffer.GetAddressOf());
-//	gfx.deviceContext->CSSetSamplers(0,1, gfx.samplerState.GetAddressOf());
-//
-//	//Surfels
-//	gfx.deviceContext->CSSetUnorderedAccessViews(0, 1, m_SurfelsUAV.GetAddressOf(), nullptr);
-//	gfx.deviceContext->CSSetUnorderedAccessViews(1, 1, surfelCounterUAV.GetAddressOf(), nullptr);
-//	gfx.deviceContext->CSSetUnorderedAccessViews(2, 1, m_TileCoverageUAV.GetAddressOf(), nullptr);
-//	gfx.deviceContext->CSSetConstantBuffers(0,1, m_SurfelCSBUffer.GetAddressOf());
-//	gfx.deviceContext->CSSetConstantBuffers(1,1,m_ObjectModel.GetAddressOf());
-//	m_SurfelCSBUffer.data.screenWidth = windowWidth;
-//	m_SurfelCSBUffer.data.screenHeight = windowHeight;
-//	m_SurfelCSBUffer.data.tileCountX = windowWidth / 16;
-//	m_SurfelCSBUffer.data.tileCountY = windowHeight / 16;
-//	m_SurfelCSBUffer.data.viewProj = XMMatrixTranspose(gfx.camera.GetViewMatrix() * gfx.camera.GetProjectionMatrix());
-//	m_SurfelCSBUffer.data.screenSize = { (float)windowWidth, (float)windowHeight };
-//
-//	m_SurfelCSBUffer.ApplyChanges();
-//
-//	XMMATRIX proj = gfx.camera.GetProjectionMatrix();
-//	XMMATRIX view = gfx.camera.GetViewMatrix();
-//
-//	// ViewProj = proj * view
-//	XMMATRIX viewProj = XMMatrixMultiply(view, proj);
-//
-//	// InvViewProj = inverse(ViewProj)
-//	XMMATRIX invViewProj = XMMatrixInverse(nullptr, viewProj);
-//
-//	// Transpose for HLSL row-major convention
-//	m_ObjectModel.data.Model = XMMatrixTranspose(invViewProj);
-//	m_ObjectModel.ApplyChanges();
-//	gfx.deviceContext->Dispatch((windowWidth+15)/16, (windowHeight+15)/16, 1);
-//
-//
-//
-//
-//	ID3D11ShaderResourceView* nullSRVs = nullptr;
-//	ID3D11SamplerState* nullSampler[1] = { nullptr };
-//	gfx.GetDeviceContext()->PSSetSamplers(0, 1, nullSampler);
-//	gfx.deviceContext->CSSetShaderResources(0, 1, &nullSRVs);
-//	gfx.deviceContext->CSSetShaderResources(1, 1, &nullSRVs);
-//	gfx.deviceContext->CSSetShaderResources(1, 1, &nullSRVs);
-//	gfx.deviceContext->CSSetSamplers(0, 1, nullSampler);
-//
-//	ID3D11UnorderedAccessView* nullUAV = nullptr;
-//	gfx.deviceContext->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
-//	
-//	gfx.deviceContext->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
-//	gfx.deviceContext->CSSetUnorderedAccessViews(1, 1, &nullUAV, nullptr);
-//	gfx.deviceContext->CSSetUnorderedAccessViews(2, 1, &nullUAV, nullptr);
-//
-//}
-//
-//void Application::UpdateSurfels()
-//{
-//
-//}
-
-//void Application::RayTraceShadows()
-//{
-//
-//	gfx.deviceContext->CSSetShader(m_Shadow_CS.GetShader(), nullptr, 0);
-//	lcb.data.LightViewProj = XMMatrixTranspose(shadowlightMatrices);
-//	lcb.data.InvLightViewProj = XMMatrixInverse(nullptr, shadowlightMatrices);
-//	lcb.data.Bias = 0.01f;
-//	lcb.data.MapSize = gfx.depthMapResolution;
-//	lcb.data.NumNodes = (UINT)Flat.size();
-//	lcb.data.NumTris = (UINT)triangles.size();
-//	lcb.data.LightDir = gfx.direction;
-//	float clear[4] = {1.0,0.0,0.0,0.0};
-//	
-//	
-//	lcb.ApplyChanges();
-//	gfx.deviceContext->ClearUnorderedAccessViewFloat(gfx.shadowUAV.Get(), clear);
-//
-//	gfx.deviceContext->CSSetUnorderedAccessViews(0, 1, gfx.shadowUAV.GetAddressOf(), nullptr);
-//	gfx.deviceContext->CSSetConstantBuffers(0, 1, lcb.GetAddressOf());
-//	gfx.deviceContext->CSSetShaderResources(0, 1, nodeSRV.GetAddressOf());
-//	gfx.deviceContext->CSSetShaderResources(1, 1, TrianglesSRV.GetAddressOf());
-//	gfx.deviceContext->CSSetShaderResources(2, 1, baseRootSRV.GetAddressOf());
-//	gfx.deviceContext->CSSetShaderResources(3, 1, gfx.positionSRV.GetAddressOf());
-//
-//
-//	m_BaseCB.data.NumBases = UINT(baseRoots.size());
-//	m_BaseCB.ApplyChanges();
-//	gfx.deviceContext->CSSetConstantBuffers(1, 1, m_BaseCB.GetAddressOf());
-//
-//	UINT gx = ((windowWidth/gfx.DownSampleMultiplier) + 15) / 16, gy = ((windowHeight/gfx.DownSampleMultiplier) + 15) / 16;
-//	gfx.deviceContext->Dispatch(gx, gy, 1);
-//	HRESULT rr = gfx.device->GetDeviceRemovedReason();
-//	if (FAILED(rr))
-//		ErrorLogger::Log(rr, "Graphics error");
-//	ID3D11UnorderedAccessView* nullUAV = nullptr;
-//	gfx.deviceContext->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
-//	ID3D11ShaderResourceView* nullsrv = nullptr;
-//	gfx.deviceContext->CSSetShaderResources(0, 1, &nullsrv);
-//	gfx.deviceContext->CSSetShaderResources(1, 1, &nullsrv);
-//	gfx.deviceContext->CSSetShaderResources(2, 1, &nullsrv);
-//	gfx.deviceContext->CSSetShaderResources(3, 1, &nullsrv);
-//}
 
 void Application::RenderFrame()
 {
@@ -612,12 +235,26 @@ void Application::RenderFrame()
 			break;
 		}
 	}
+	// Ray-traced sun shadows: traced from the G-buffer along the same light direction
+	// the lighting pass uses. The BVH is built on first use / when the scene changes.
+	m_RTShadowPass.Draw(&gfx, *m_Scene, m_GBuffer.GetGBufferSRV(), surfelLightDir);
+	m_LightingPass.SetRayTracedShadows(
+		m_RTShadowPass.IsEnabled() ? m_RTShadowPass.GetShadowMaskSRV() : nullptr,
+		m_RTShadowPass.GetDownscale());
+
+	// Ray-traced probe GI, using the same BVH and the same sun as the lighting.
+	m_DDGI.Update(&gfx, *m_Scene, m_RTShadowPass, surfelLightDir, surfelLightColor);
+	if (m_DDGI.IsActive())
+		m_LightingPass.SetDDGI(m_DDGI.GetIrradianceSRV(), m_DDGI.GetDistanceSRV(), m_DDGI.GetVolumeCB());
+	else
+		m_LightingPass.SetDDGI(nullptr, nullptr, nullptr);
+
 	// Upload point/spot lights now so the surfel GI can bounce them too.
 	m_LightingPass.UploadPunctualLights(*m_Scene, gfx.GetDeviceContext());
-	m_ProbeCubemap.LightSurfels(&gfx, m_ShadowPass.GetDirSRV(), m_ShadowPass.GetDirShadowMatrix(), surfelLightDir, surfelLightColor,
-		m_LightingPass.GetPointLightSRV(), m_LightingPass.GetPointLightCount(),
-		m_LightingPass.GetSpotLightSRV(), m_LightingPass.GetSpotLightCount());
-	m_ProbeCubemap.NormalizeAndAccumilate(&gfx);
+	//m_ProbeCubemap.LightSurfels(&gfx, m_ShadowPass.GetDirSRV(), m_ShadowPass.GetDirShadowMatrix(), surfelLightDir, surfelLightColor,
+	//	m_LightingPass.GetPointLightSRV(), m_LightingPass.GetPointLightCount(),
+	//	m_LightingPass.GetSpotLightSRV(), m_LightingPass.GetSpotLightCount());
+	//m_ProbeCubemap.NormalizeAndAccumilate(&gfx);
 	LightingSRVData data;
 	data.IrradianceSRV = m_IrradianceConvolution.GetSRVRenderTarget()[0];
 	data.PrefilteringSRV = m_Prefiltering.GetSRVRenderTarget()[0];
@@ -651,6 +288,8 @@ void Application::RenderFrame()
 	m_ShadowPass.ImGuiPass();
 	m_SceneHierarchyPanel->OnImGuiRender();
 	m_LightingPass.ImGuiPass();
+	m_RTShadowPass.ImGuiPass();
+	m_DDGI.ImGuiPass();
 	m_ProbeCubemap.ImGuiPass();
 	ImGui::Begin("NavMesh");
 	if (ImGui::Button("Generate NavMesh"))

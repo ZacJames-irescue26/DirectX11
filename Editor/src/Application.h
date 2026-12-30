@@ -9,6 +9,8 @@
 #include "Passes\GBufferPass.h"
 #include "Passes\ShadowPass.h"
 #include "Passes\LightingPass.h"
+#include "Passes\RayTracedShadowPass.h"
+#include "Passes\DDGIPass.h"
 #include "ResourcesPanel.h"
 #include "Passes\ProbeCubemapCreation.h"
 #include "illumination\Probe.h"
@@ -133,6 +135,8 @@ private:
 	BRDFPass m_BRDFPass;
 	//CSM
 	ShadowPass m_ShadowPass;
+	RayTracedShadowPass m_RTShadowPass;
+	DDGIPass m_DDGI;
 
 	ProbeCubemapCreationPass m_ProbeCubemap;
 	std::vector<Probe> m_Probes;

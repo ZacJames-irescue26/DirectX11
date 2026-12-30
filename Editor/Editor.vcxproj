@@ -58,7 +58,7 @@
     <IntDir>..\bin-int\Debug-windows-x86_64\Editor\</IntDir>
     <TargetName>Editor</TargetName>
     <TargetExt>.exe</TargetExt>
-    <ExternalIncludePath>..\Dependances\assimp\include;..\Dependances\recastnavigation\Detour\Include;C:\FMOD\FMOD SoundSystem\FMOD Studio API Windows\api\core\inc;..\Dependances\JoltPhysics\JoltPhysics;..\Dependances\lua-5.5.0\src;..\Dependances\recastnavigation\Recast\Include;$(ExternalIncludePath)</ExternalIncludePath>
+    <ExternalIncludePath>..\Dependances\assimp\include;..\Dependances\recastnavigation\Detour\Include;C:\FMOD\FMOD SoundSystem\FMOD Studio API Windows\api\core\inc;..\Dependances\JoltPhysics\JoltPhysics;..\Dependances\lua-5.5.0\src;..\Dependances\recastnavigation\Recast\Include;..\Dependances\freetype\include;$(ExternalIncludePath)</ExternalIncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <LinkIncremental>false</LinkIncremental>
@@ -66,10 +66,10 @@
     <IntDir>..\bin-int\Release-windows-x86_64\Editor\</IntDir>
     <TargetName>Editor</TargetName>
     <TargetExt>.exe</TargetExt>
-    <ExternalIncludePath>..\Dependances\assimp\include;..\Dependances\recastnavigation\Detour\Include;C:\FMOD\FMOD SoundSystem\FMOD Studio API Windows\api\core\inc;..\Dependances\JoltPhysics\JoltPhysics;..\Dependances\lua-5.5.0\src;..\Dependances\recastnavigation\Recast\Include;$(ExternalIncludePath)</ExternalIncludePath>
+    <ExternalIncludePath>..\Dependances\assimp\include;..\Dependances\recastnavigation\Detour\Include;C:\FMOD\FMOD SoundSystem\FMOD Studio API Windows\api\core\inc;..\Dependances\JoltPhysics\JoltPhysics;..\Dependances\lua-5.5.0\src;..\Dependances\recastnavigation\Recast\Include;..\Dependances\freetype\include;$(ExternalIncludePath)</ExternalIncludePath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Dist|x64'">
-    <ExternalIncludePath>..\Dependances\recastnavigation\Detour\Include;C:\FMOD\FMOD SoundSystem\FMOD Studio API Windows\api\core\inc;..\Dependances\JoltPhysics\JoltPhysics;..\Dependances\lua-5.5.0\src;..\Dependances\recastnavigation\Recast\Include;$(ExternalIncludePath)</ExternalIncludePath>
+    <ExternalIncludePath>..\Dependances\recastnavigation\Detour\Include;C:\FMOD\FMOD SoundSystem\FMOD Studio API Windows\api\core\inc;..\Dependances\JoltPhysics\JoltPhysics;..\Dependances\lua-5.5.0\src;..\Dependances\recastnavigation\Recast\Include;..\Dependances\freetype\include;$(ExternalIncludePath)</ExternalIncludePath>
     <NMakeOutput>$(OutDir)Editor</NMakeOutput>
     <AdditionalOptions>/EHsc /Zc:preprocessor /Zc:__cplusplus /std:c++latest %(AdditionalOptions)</AdditionalOptions>
   </PropertyGroup>
@@ -95,8 +95,8 @@
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>d3d12.lib;dxgi.lib;d3dcompiler.lib;DirectXTK.lib;JoltPhysics.lib;assimp-vc143-mtd.lib;dxcompiler.lib;fmod_vc.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>..\Dependances\assimp\bin\windows\Debug;C:\FMOD\FMOD SoundSystem\FMOD Studio API Windows\api\core\lib\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>d3d12.lib;dxgi.lib;d3dcompiler.lib;DirectXTK.lib;JoltPhysics.lib;assimp-vc143-mtd.lib;dxcompiler.lib;fmod_vc.lib;freetype.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>..\Dependances\assimp\bin\windows\Debug;C:\FMOD\FMOD SoundSystem\FMOD Studio API Windows\api\core\lib\x64;..\Dependances\freetype\release static\vs2026\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
     <PostBuildEvent>
       <Command>IF EXIST "..\Dependances\assimp\bin\windows\Debug\assimp-vc143-mtd.dll"\ (xcopy /Q /E /Y /I "..\Dependances\assimp\bin\windows\Debug\assimp-vc143-mtd.dll" "..\bin\Debug-windows-x86_64\Editor" &gt; nul) ELSE (xcopy /Q /Y /I "..\Dependances\assimp\bin\windows\Debug\assimp-vc143-mtd.dll" "..\bin\Debug-windows-x86_64\Editor" &gt; nul)</Command>
@@ -128,8 +128,8 @@
       <SubSystem>Console</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>d3d12.lib;dxgi.lib;d3dcompiler.lib;DirectXTK.lib;JoltPhysics.lib;assimp-vc143-mt.lib;dxcompiler.lib;fmod_vc.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>..\Dependances\assimp\bin\windows\Release;C:\FMOD\FMOD SoundSystem\FMOD Studio API Windows\api\core\lib\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>d3d12.lib;dxgi.lib;d3dcompiler.lib;DirectXTK.lib;JoltPhysics.lib;assimp-vc143-mt.lib;dxcompiler.lib;fmod_vc.lib;freetype.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>..\Dependances\assimp\bin\windows\Release;C:\FMOD\FMOD SoundSystem\FMOD Studio API Windows\api\core\lib\x64;..\Dependances\freetype\release static\vs2026\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalOptions>-pthread -ldl %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <PostBuildEvent>
@@ -193,7 +193,27 @@
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>main</EntryPointName>
     </FxCompile>
+    <FxCompile Include="Shader\Compute\DDGIBlend_c.hlsl">
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>5.0</ShaderModel>
+      <EntryPointName>main</EntryPointName>
+    </FxCompile>
+    <FxCompile Include="Shader\Compute\DDGITrace_c.hlsl">
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>5.0</ShaderModel>
+      <EntryPointName>main</EntryPointName>
+    </FxCompile>
     <FxCompile Include="Shader\Compute\Probes\AccumilateProbe_c.hlsl">
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>5.0</ShaderModel>
+      <EntryPointName>main</EntryPointName>
+    </FxCompile>
+    <FxCompile Include="Shader\Compute\Probes\CreateSurfelForProbe_c.hlsl">
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>5.0</ShaderModel>
+      <EntryPointName>main</EntryPointName>
+    </FxCompile>
+    <FxCompile Include="Shader\Compute\Probes\GatherProbeBricks_c.hlsl">
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>main</EntryPointName>
@@ -208,7 +228,7 @@
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>main</EntryPointName>
     </FxCompile>
-    <FxCompile Include="Shader\Compute\Probes\GatherProbeBricks_c.hlsl">
+    <FxCompile Include="Shader\Compute\RayTracedShadows_c.hlsl">
       <ShaderType>Compute</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>main</EntryPointName>
@@ -252,6 +272,14 @@
       <ShaderType>Vertex</ShaderType>
       <ShaderModel>5.0</ShaderModel>
       <EntryPointName>main</EntryPointName>
+    </FxCompile>
+    <FxCompile Include="Shader\FontShader_p.hlsl">
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Pixel</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Shader\FontShader_v.hlsl">
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">Vertex</ShaderType>
+      <ShaderType Condition="'$(Configuration)|$(Platform)'=='Release|x64'">Vertex</ShaderType>
     </FxCompile>
     <FxCompile Include="Shader\FullScreen_p.hlsl">
       <ShaderType>Pixel</ShaderType>
@@ -340,6 +368,15 @@
     </FxCompile>
   </ItemGroup>
   <ItemGroup>
+    <None Include="Shader\include\BVHTraversal.hlsli" />
+    <None Include="Shader\include\DDGICommon.hlsli" />
+    <None Include="Shader\include\GPUProbe.hlsli" />
+    <None Include="Shader\include\GPUSurfel.hlsli" />
+    <None Include="Shader\include\LightTypes.hlsli" />
+    <None Include="Shader\include\PBR.hlsli" />
+    <None Include="Shader\include\RayTraceFuncs.hlsli" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Directx11\DirectX11.vcxproj">
       <Project>{5A877304-C6F1-277B-0F30-D9207BD905D0}</Project>
     </ProjectReference>
@@ -355,10 +392,6 @@
     <ProjectReference Include="..\Dependances\recastnavigation\Recast.vcxproj">
       <Project>{A7A881CE-934A-ACA4-7C05-C0F8684633F5}</Project>
     </ProjectReference>
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="Shader\include\LightTypes.hlsli" />
-    <None Include="Shader\include\PBR.hlsli" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

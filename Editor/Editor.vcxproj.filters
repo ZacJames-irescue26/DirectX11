@@ -19,6 +19,9 @@
     <Filter Include="Shader\illumination">
       <UniqueIdentifier>{205F8C87-8CC0-6995-152E-B047818EA054}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Shader\include">
+      <UniqueIdentifier>{6F706497-5B3E-589D-44D2-C8C3303F3402}</UniqueIdentifier>
+    </Filter>
     <Filter Include="src">
       <UniqueIdentifier>{2DAB880B-99B4-887C-2230-9F7C8E38947C}</UniqueIdentifier>
     </Filter>
@@ -74,7 +77,19 @@
     <FxCompile Include="Shader\CSM\ShadowMapDepth_v.hlsl">
       <Filter>Shader\CSM</Filter>
     </FxCompile>
+    <FxCompile Include="Shader\Compute\DDGIBlend_c.hlsl">
+      <Filter>Shader\Compute</Filter>
+    </FxCompile>
+    <FxCompile Include="Shader\Compute\DDGITrace_c.hlsl">
+      <Filter>Shader\Compute</Filter>
+    </FxCompile>
     <FxCompile Include="Shader\Compute\Probes\AccumilateProbe_c.hlsl">
+      <Filter>Shader\Compute\Probes</Filter>
+    </FxCompile>
+    <FxCompile Include="Shader\Compute\Probes\CreateSurfelForProbe_c.hlsl">
+      <Filter>Shader\Compute\Probes</Filter>
+    </FxCompile>
+    <FxCompile Include="Shader\Compute\Probes\GatherProbeBricks_c.hlsl">
       <Filter>Shader\Compute\Probes</Filter>
     </FxCompile>
     <FxCompile Include="Shader\Compute\Probes\LightingSurfels_c.hlsl">
@@ -83,8 +98,8 @@
     <FxCompile Include="Shader\Compute\Probes\SurfelDirectLighting_c.hlsl">
       <Filter>Shader\Compute\Probes</Filter>
     </FxCompile>
-    <FxCompile Include="Shader\Compute\Probes\GatherProbeBricks_c.hlsl">
-      <Filter>Shader\Compute\Probes</Filter>
+    <FxCompile Include="Shader\Compute\RayTracedShadows_c.hlsl">
+      <Filter>Shader\Compute</Filter>
     </FxCompile>
     <FxCompile Include="Shader\Compute\RealtimeShadows_c.hlsl">
       <Filter>Shader\Compute</Filter>
@@ -161,9 +176,30 @@
     <FxCompile Include="Shader\illumination\SurfelDebug_v.hlsl">
       <Filter>Shader\illumination</Filter>
     </FxCompile>
+    <FxCompile Include="Shader\FontShader_p.hlsl" />
+    <FxCompile Include="Shader\FontShader_v.hlsl" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="Shader\include\LightTypes.hlsli" />
-    <None Include="Shader\include\PBR.hlsli" />
+    <None Include="Shader\include\BVHTraversal.hlsli">
+      <Filter>Shader\include</Filter>
+    </None>
+    <None Include="Shader\include\DDGICommon.hlsli">
+      <Filter>Shader\include</Filter>
+    </None>
+    <None Include="Shader\include\GPUProbe.hlsli">
+      <Filter>Shader\include</Filter>
+    </None>
+    <None Include="Shader\include\GPUSurfel.hlsli">
+      <Filter>Shader\include</Filter>
+    </None>
+    <None Include="Shader\include\LightTypes.hlsli">
+      <Filter>Shader\include</Filter>
+    </None>
+    <None Include="Shader\include\PBR.hlsli">
+      <Filter>Shader\include</Filter>
+    </None>
+    <None Include="Shader\include\RayTraceFuncs.hlsli">
+      <Filter>Shader\include</Filter>
+    </None>
   </ItemGroup>
 </Project>

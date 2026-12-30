@@ -101,6 +101,9 @@
 //    OutSurfels.Append(s);
 //}
 
+// Unused stub (real shader is commented out above). Every *_c.hlsl is built as a
+// compute shader, which needs [numthreads] even when it does nothing.
+[numthreads(1, 1, 1)]
 void main()
 {
 

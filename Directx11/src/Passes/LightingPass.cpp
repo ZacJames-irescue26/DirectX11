@@ -253,6 +253,8 @@ namespace Engine
 
 		m_LightCountCB.data.PointLightCount = m_PointLightCount;
 		m_LightCountCB.data.SpotLightCount = m_SpotLightCount;
+		// Padding slot doubles as "RT shadows on": the mask downscale, or 0 for off.
+		m_LightCountCB.data.LightCountPadding = m_RTShadowMask ? static_cast<float>(std::max(1u, m_RTShadowDownscale)) : 0.0f;
 
 		m_LightCountCB.ApplyChanges();
 
@@ -260,6 +262,14 @@ namespace Engine
 
 		gfx->GetDeviceContext()->PSSetShaderResources(16, 1, PointLightSRV.GetAddressOf());
 		gfx->GetDeviceContext()->PSSetShaderResources(17, 1, SpotLightSRV.GetAddressOf());
+		gfx->GetDeviceContext()->PSSetShaderResources(18, 1, &m_RTShadowMask);
+
+		// DDGI (an unbound constant buffer reads as zeros, i.e. DDGIEnabled = 0)
+		{
+			ID3D11ShaderResourceView* ddgi[2] = { m_DDGIIrradiance, m_DDGIDistance };
+			gfx->GetDeviceContext()->PSSetShaderResources(19, 2, ddgi);
+			gfx->GetDeviceContext()->PSSetConstantBuffers(5, 1, &m_DDGIVolumeCB);
+		}
 
 
 
@@ -273,6 +283,9 @@ namespace Engine
 
 		ID3D11ShaderResourceView* nullSRVs[16] = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,nullptr, nullptr, nullptr, nullptr };
 		gfx->GetDeviceContext()->PSSetShaderResources(0, 16, nullSRVs);
+		// Also unbind the RT shadow mask so the compute pass can write it next frame.
+		gfx->GetDeviceContext()->PSSetShaderResources(18, 1, nullSRVs);
+		gfx->GetDeviceContext()->PSSetShaderResources(19, 2, nullSRVs); // DDGI atlases (written next frame)
 		ID3D11SamplerState* nullSampler[1] = { nullptr };
 		gfx->GetDeviceContext()->PSSetSamplers(0, 1, nullSampler);
 	}

@@ -73,6 +73,11 @@ Dependencies = {
 		LibName = "Detour",
 		IncludeDir = "%{wks.location}/Dependances/recastnavigation/Detour/Include"
 	},
+	freetype = 
+	{
+		IncludeDir = "%{wks.location}/Dependances/freetype/include",
+		Windows = {LibName ="freetype.lib", LibDir="%{wks.location}/Dependances/freetype/release static/vs2026/x64"},
+	}
 }
 
 

@@ -22,6 +22,7 @@ StructuredBuffer<GPUProbe> Probes : register(t14);
 Texture2D Lightmap : register(t15);
 StructuredBuffer<GPUPointLight> PointLights : register(t16);
 StructuredBuffer<GPUSpotLight> SpotLights : register(t17);
+Texture2D<float> RTShadowMask : register(t18); // ray-traced sun visibility (1 = lit), see RayTracedShadowPass
 
 SamplerState objSamplerState : SAMPLER : register(s0);
 SamplerState irradianceSamplerstate : SAMPLER: register(s1);
@@ -430,6 +431,18 @@ struct FSInput
 	float2 OutTexCoord : TEXCOORD;
 
 };
+// World-space direction of the camera ray through this pixel (for the sky).
+// Doesn't read depth: unprojects a point at an arbitrary depth and takes the
+// direction from the camera to it.
+float3 ViewRayDirection(float2 uv)
+{
+    float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
+    float4 view = mul(float4(ndc, 0.5f, 1.0f), InvProj);
+    view /= view.w;
+    float3 world = mul(view, InvView).xyz;
+    return normalize(world - CameraPos);
+}
+
 float3 ReconstructWorldPosFromDepth(float2 uv)
 {
     float depth = DepthBuffer.Sample(objSamplerState, uv).r;
@@ -551,6 +564,13 @@ float4 main_debugViewZ(float3 worldPos)
     // (assumes your scene’s Z ? [–1,+1]; tweak as needed)
     return float4(v, v, v, 1);
 }
+// Ray-traced probe GI (DDGIPass): atlases at t19/t20, volume constants at b5.
+#define DDGI_CB_REGISTER b5
+#define DDGI_IRRADIANCE_REGISTER t19
+#define DDGI_DISTANCE_REGISTER t20
+#define DDGI_SAMPLER irradianceSamplerstate
+#include "include/DDGICommon.hlsli"
+
 // Smooth GI: trilinear blend of the 8 probes of the grid cell around P.
 // Index layout matches CreateProbeGrid: x + y*cx + z*cx*cy.
 float3 SampleProbeGITrilinear(float3 P, float3 N)
@@ -656,6 +676,50 @@ float3 SampleProbeGI4(float3 P, float3 N)
 
     return gi / max(weightSum, 0.0001f);
 }
+// Reads the ray-traced shadow mask. At reduced resolution, blends the 4 nearest mask
+// texels weighted by bilinear position AND by how close each texel's surface is to this
+// pixel's surface plane, so shadow edges stay sharp and don't bleed across depth jumps.
+float SampleRTShadow(int2 pixelCoord, float3 P, float3 N, int ds)
+{
+    if (ds <= 1)
+        return RTShadowMask.Load(int3(pixelCoord, 0));
+
+    uint mw, mh;
+    RTShadowMask.GetDimensions(mw, mh);
+    int2 maxC = int2(mw, mh) - 1;
+
+    // Mask texel i was traced at full-res pixel i * ds.
+    float2 lowPos = float2(pixelCoord) / ds;
+    int2 base = int2(floor(lowPos));
+    float2 f = lowPos - float2(base);
+
+    // Plane-distance tolerance grows with distance from the camera.
+    float scale = 1.0f / max(0.01f * length(P - CameraPos), 0.001f);
+
+    float sum = 0.0f;
+    float wsum = 0.0f;
+    float nearest = RTShadowMask.Load(int3(clamp(int2(round(lowPos)), 0, maxC), 0));
+
+    [unroll]
+    for (int i = 0; i < 4; ++i)
+    {
+        int2 off = int2(i & 1, i >> 1);
+        int2 c = clamp(base + off, 0, maxC);
+
+        float bw = (off.x ? f.x : 1.0f - f.x) * (off.y ? f.y : 1.0f - f.y);
+
+        float3 Pc = PositionTexture.Load(int3(c * ds, 0)).xyz;
+        float planeDist = abs(dot(N, Pc - P));
+        float geo = all(Pc == 0.0f) ? 0.0f : exp(-planeDist * scale);
+
+        float w = bw * geo;
+        sum += RTShadowMask.Load(int3(c, 0)) * w;
+        wsum += w;
+    }
+
+    return wsum > 1e-4f ? sum / wsum : nearest;
+}
+
 float4 main(FSInput screenPos) : SV_Target0
 {
    int2 pixelCoord = int2(screenPos.outPosition.xy);
@@ -673,13 +737,17 @@ float4 main(FSInput screenPos) : SV_Target0
         lightUV
     );
 
-    P = ReconstructWorldPosFromDepth(screenPos.OutTexCoord);
+    // P comes straight from the G-buffer position texture (exact world position,
+    // the same one the ray-traced shadow pass traces from). It used to be replaced by
+    // a reconstruction from the depth buffer, which went wrong when depth was off.
+    // P = ReconstructWorldPosFromDepth(screenPos.OutTexCoord);
 
-    if (length(P.xyz) == 0.0f)
+    // Sky: the position target is cleared to 0.
+    if (all(P == 0.0f))
     {
         return SkyBoxMap.Sample(
             irradianceSamplerstate,
-            normalize(ReconstructWorldPosFromDepth(screenPos.OutTexCoord))
+            ViewRayDirection(screenPos.OutTexCoord)
         );
     }
 
@@ -709,11 +777,21 @@ float4 main(FSInput screenPos) : SV_Target0
 
     float3 dirL = normalize(-DirLight.Direction);
 
-    float shadow = DirectionalShadowCalculation_Poisson(
-        P,
-        N,
-        dirL
-    );
+    // LightCountPadding carries the ray-traced shadow mask's downscale (0 = RT shadows off).
+    float shadow;
+    if (LightCountPadding > 0.5f)
+    {
+        int ds = max((int)LightCountPadding, 1);
+        shadow = 1.0f - SampleRTShadow(pixelCoord, P, N, ds);
+    }
+    else
+    {
+        shadow = DirectionalShadowCalculation_Poisson(
+            P,
+            N,
+            dirL
+        );
+    }
 
     dirLo *= 1.0f - shadow;
 
@@ -799,7 +877,7 @@ float4 main(FSInput screenPos) : SV_Target0
         // Probes store incoming light; the surface reflects it tinted by its own
         // colour (diffuse only, so metals reflect none). Without the albedo multiply
         // the GI was added as untinted grey light and washed out every material.
-        float3 gi = SampleProbeGITrilinear(P, N) * GIIntensity;
+        float3 gi = (DDGIEnabled != 0 ? DDGIGetIrradiance(P, N, normalize(CameraPos - P)) : SampleProbeGITrilinear(P, N)) * GIIntensity;
         float3 indirect = gi * albedo * (1.0f - metalness);
 
         color = ambientLighting + directLighting + indirect;
@@ -832,7 +910,7 @@ float4 main(FSInput screenPos) : SV_Target0
         // (Previously gi was left uninitialised -> black whenever HasLightMap was set.)
         // Shows the incoming light at the probes (before the surface albedo), so
         // colour bleeding shows up here as tinted light.
-        float3 gi = SampleProbeGITrilinear(P, N) * GIIntensity;
+        float3 gi = (DDGIEnabled != 0 ? DDGIGetIrradiance(P, N, normalize(CameraPos - P)) : SampleProbeGITrilinear(P, N)) * GIIntensity;
         /*else
         {
             gi = Lightmap.Sample(LightmapSampler, lightUV).rgb;

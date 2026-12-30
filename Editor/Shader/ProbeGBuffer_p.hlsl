@@ -9,9 +9,10 @@ struct PSInput
     float4 PositionSS : SV_Position;
     float2 TexCoord : TEXCOORD;
     float3 NormalWS : NORMAL;
-    float3 PositionWS : WORLD_POSITION;
+    // Same order as ProbeGBuffer_v's VS_OUTPUT (D3D11 links by register order, not name).
     float3 Tangent : TANGENT;
     float3 BiTangent : BITANGENT;
+    float3 PositionWS : WORLD_POSITION;
 };
 
 struct PSOutput

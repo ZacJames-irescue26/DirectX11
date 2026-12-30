@@ -25,6 +25,7 @@ struct VS_OUTPUT
     float3 outTangent : TANGENT;
     float3 outBiTangent : BITANGENT;
     float3 outWorldPos : WORLD_POSITION;
+    float2 outLightTexCoord : LIGHTTEXCOORD; // GBufferPixel_p reads it; animated meshes have no lightmap
 };
 
 VS_OUTPUT main(VS_INPUT input)
@@ -86,5 +87,6 @@ VS_OUTPUT main(VS_INPUT input)
     output.outTangent = normalize(mul(skinnedTangent, normalMatrix));
     output.outBiTangent = normalize(mul(skinnedBiTangent, normalMatrix));
 
+    output.outLightTexCoord = float2(0.0f, 0.0f);
     return output;
 }

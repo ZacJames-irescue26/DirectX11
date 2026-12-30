@@ -15,3 +15,5 @@
 #include "src/Physics/PhysicsWorld.h"
 #include "src/Scene/Project.h"
 #include "DebugRenderer/DebugRenderer.h"
+
+#include "JobSystem/JobSystem.h"

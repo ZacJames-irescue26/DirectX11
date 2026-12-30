@@ -1,11 +1,14 @@
 struct PSInput  
 {  
+    // Must be in the SAME ORDER as the vertex shaders' VS_OUTPUT: D3D11 links stages by
+    // register order, not by semantic name. (WORLD_POSITION used to come before TANGENT,
+    // so PositionWS actually received the tangent.)
 	float4 PositionSS: SV_Position;  
 	float2 TexCoord: TEXCOORD;  
 	float3 NormalWS: NORMAL;  
-	float3 PositionWS: WORLD_POSITION; 
     float3 Tangent : TANGENT;
     float3 BiTangent : BITANGENT;
+	float3 PositionWS: WORLD_POSITION; 
     float2 LightTexCoord : LIGHTTEXCOORD;
 };  
 

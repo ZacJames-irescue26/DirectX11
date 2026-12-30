@@ -34,7 +34,19 @@
       <FullPath>C:\DirectX11\Editor\CompiledShaders\ShadowMapDepth_v.cso</FullPath>
     </ContentFile>
     <ContentFile>
+      <FullPath>C:\DirectX11\Editor\CompiledShaders\DDGIBlend_c.cso</FullPath>
+    </ContentFile>
+    <ContentFile>
+      <FullPath>C:\DirectX11\Editor\CompiledShaders\DDGITrace_c.cso</FullPath>
+    </ContentFile>
+    <ContentFile>
       <FullPath>C:\DirectX11\Editor\CompiledShaders\AccumilateProbe_c.cso</FullPath>
+    </ContentFile>
+    <ContentFile>
+      <FullPath>C:\DirectX11\Editor\CompiledShaders\CreateSurfelForProbe_c.cso</FullPath>
+    </ContentFile>
+    <ContentFile>
+      <FullPath>C:\DirectX11\Editor\CompiledShaders\GatherProbeBricks_c.cso</FullPath>
     </ContentFile>
     <ContentFile>
       <FullPath>C:\DirectX11\Editor\CompiledShaders\LightingSurfels_c.cso</FullPath>
@@ -43,7 +55,7 @@
       <FullPath>C:\DirectX11\Editor\CompiledShaders\SurfelDirectLighting_c.cso</FullPath>
     </ContentFile>
     <ContentFile>
-      <FullPath>C:\DirectX11\Editor\CompiledShaders\GatherProbeBricks_c.cso</FullPath>
+      <FullPath>C:\DirectX11\Editor\CompiledShaders\RayTracedShadows_c.cso</FullPath>
     </ContentFile>
     <ContentFile>
       <FullPath>C:\DirectX11\Editor\CompiledShaders\RealtimeShadows_c.cso</FullPath>
